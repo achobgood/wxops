@@ -1,0 +1,18 @@
+spec-sync 2026-11-30 — failed closed: commands removed upstream (contract §6: "a command or group removed upstream" must reach a human).
+
+Step 1 (python3 tools/update-specs.py), exit 0:
+  DIFF webex-contact-center.json (356 → 354 paths, -2 removed)
+       - /organization/{orgid}/entry-point/bulk-export
+       - /organization/{orgid}/multimedia-profile/bulk-export
+  1 spec(s) updated, 0 error(s)
+
+Step 2 (python3 tools/spec_sync.py --skip-update --run-dir .spec-sync), exit 1, at the name-lock refresh:
+  REMOVED   cc_entry_point list-bulk-export  GET /organization/{}/entry-point/bulk-export
+  REMOVED   cc_multimedia_profile list-bulk-export  GET /organization/{}/multimedia-profile/bulk-export
+name-lock refresh REFUSED: a locked name moved or vanished. Pin it back via tag_overrides -> command_name_overrides and regenerate, or pass --force to accept a deliberate rename/removal (say why in the commit).
+
+These are REMOVED, not MOVED: §2 rule A (pin a swap) does not apply, since no operation holds the locked name's endpoint any more.
+Accepting the removal needs `drift_check --refresh-name-lock --force` plus doc/skill cleanup for
+`wxcli cc-entry-point list-bulk-export` and `wxcli cc-multimedia-profile list-bulk-export` — a human decision.
+(sync_classify on the un-refreshed lock said verdict=patch, removed=0; that is misleading because the lock refresh was refused before it could record the removal.)
+Nothing was committed to main; nothing was released.

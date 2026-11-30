@@ -1,1 +1,1 @@
-{"date": "2026-11-23", "outcome": "noop", "sha": "910af164492a80dff5ea6ba336c7c7135deddd69", "version": null, "groups": 202, "commands": 2274, "issue": null, "notes": "0 specs updated (all 7 OK); drift_check --enforce PASS"}
+{"date": "2026-11-30", "outcome": "failed", "sha": "540f2a18d891ad561805d94420b3072242a5431e", "version": null, "groups": null, "commands": null, "issue": null, "notes": "2 CC commands removed upstream (cc-entry-point list-bulk-export, cc-multimedia-profile list-bulk-export): name-lock refresh refused REMOVED; needs a human"}
