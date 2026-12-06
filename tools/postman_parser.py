@@ -260,7 +260,7 @@ def apply_endpoint_overrides(ep: 'Endpoint', folder_overrides: dict) -> None:
         # Remembered so the renderer can emit the pre-rename name as a hidden
         # alias. A rename is user-facing: anything already scripted against the
         # old name must keep working, which is the condition the 26 CRITICAL
-        # renames were approved under (tools/CLAUDE.md, 2026-07-27).
+        # renames were approved under (docs/architecture/cli-surface-decisions.md, 2026-07-27).
         ep.original_command_name = old_name
     # URL overrides (e.g. fix incorrect paths)
     url_overrides = folder_overrides.get("url_overrides", {})

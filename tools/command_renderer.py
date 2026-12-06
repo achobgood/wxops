@@ -70,7 +70,7 @@ _OPT_IN_PAGE_ENVELOPE_PARAMS = {"includePagination"}
 # variable but leaves the CLI flag text ("--fields") unchanged, so a spec
 # "fields" param would still emit a second --fields option bound to a
 # different variable: two Click options sharing one flag string, which
-# Typer accepts silently and just shadows (see tools/CLAUDE.md's --filter
+# Typer accepts silently and just shadows (see docs/architecture/cli-surface-decisions.md's --filter
 # discussion of the same failure mode). So a collision here fails the
 # generator build loudly (ReservedParamCollisionError) instead of being
 # silently dropped or silently shadowed.
@@ -80,7 +80,7 @@ _OPT_IN_PAGE_ENVELOPE_PARAMS = {"includePagination"}
 # `all` on GET /{orgId}/project/{projectId}/flows/{flowId}/tags. Unguarded, a
 # tracked spec adding one
 # would emit two options spelling "--all" and Typer would silently shadow one —
-# the same silent failure the --filter analysis in tools/CLAUDE.md rejected.
+# the same silent failure the --filter analysis in docs/architecture/cli-surface-decisions.md rejected.
 _RESERVED_OUTPUT_PARAM_NAMES = {"output", "fields", "all"}
 
 
@@ -1522,7 +1522,7 @@ def _limit_help(ep: Endpoint) -> str:
     for paginated endpoints, API default for non-paginated)", was true only on
     `paginates` (Link) commands, where the default walks every page; on a list
     that pages without a declared Link, `--limit 0` returns exactly one page, so
-    the help made its strongest promise where it did not hold (tools/CLAUDE.md,
+    the help made its strongest promise where it did not hold (docs/architecture/cli-surface-decisions.md,
     "`--all` is only as good as the spec's paging declaration"). Keep the
     "Max results" prefix: test_every_generated_list_command_accepts_all counts it.
     """

@@ -173,7 +173,7 @@ Checks (docs/arch/target-architecture.md §A6):
       this is the other direction, at FIELD level: everything real is still
       referenced, and still means what the docs say it means. Three tiers,
       split by measurement over the last 8 upstream refreshes rather than by
-      taste (see tools/CLAUDE.md, "Check 19"). GATED — structural deltas: an
+      taste (see docs/architecture/cli-surface-decisions.md, "Check 19"). GATED — structural deltas: an
       operation, field, tag, requiredness or enum appearing, disappearing or
       moving (median 34 per refresh, max 215; no judgement involved). GATED —
       an ID-kind flip: a description that called a value a name now calls it
@@ -1968,7 +1968,7 @@ def doc_invocations(surface: dict, positional_surface: dict):
     Each item: {file, line, group, command, tokens, in_code, prefixless, sig}.
     Checks 10 and 11 both consume this so a citation is parsed exactly once and
     the same way. The token-level corrections below each cost a debugging
-    session to find (see tools/CLAUDE.md § "Check 10"); duplicating the walk per
+    session to find (see docs/architecture/cli-surface-decisions.md § "Check 10"); duplicating the walk per
     check is how they come back on one check and not the other.
 
     Unresolved names are check 2's job and are skipped, exactly as check 6 skips
@@ -3057,7 +3057,7 @@ def check_registry_counts() -> list[dict]:
 
     The count is derived from the registry by ``ast`` — reading the source, never
     importing it. Runtime derivation was considered and rejected: the CLI mounts
-    groups lazily (870ms -> 108ms startup, see tools/CLAUDE.md), and importing
+    groups lazily (870ms -> 108ms startup, see docs/architecture/cli-surface-decisions.md), and importing
     the transform stack just to render a docstring would give that back. A gate
     check also covers the claims a runtime value cannot reach at all — the ones
     in CLAUDE.md and SKILL.md.
@@ -6921,7 +6921,7 @@ def diff_spec_semantics(old: dict, new: dict) -> tuple[list, list, list]:
     """(structural, kind_flips, prose) between a snapshot and a recomputation.
 
     Three tiers, and the split was measured over the last 8 upstream refreshes
-    rather than chosen by taste (see tools/CLAUDE.md, "Check 19"):
+    rather than chosen by taste (see docs/architecture/cli-surface-decisions.md, "Check 19"):
 
     * STRUCTURAL — an operation, field, requiredness or enum appearing or
       disappearing. Median 14 per refresh, max 192. Nothing here needs a

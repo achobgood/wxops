@@ -91,7 +91,7 @@
 # hasCxEssentials in the BODY. Proven by regen diff — the injected query param
 # claims the CLI name, `_used_param_names` then drops the body field
 # (issue #19), and the existing --has-cx-essentials silently stops reaching the
-# body the API reads. Full reasoning in tools/CLAUDE.md.
+# body the API reads. Full reasoning in docs/architecture/cli-surface-decisions.md.
 "Features:  Call Queue":
   table_columns:
     list:
@@ -498,7 +498,7 @@
 # `callParkNotificationEnabled`, and `availableEntriesCount` on two of them),
 # so each renders as a single-object read now, which draws no table. The live
 # fact the columns encoded still holds (2026-07-27): every element is wrapped —
-# `{"member": {...}}` — never flat as the spec's example shows. See tools/CLAUDE.md,
+# `{"member": {...}}` — never flat as the spec's example shows. See docs/architecture/cli-surface-decisions.md,
 # "Table columns come from the response schema".
 
 # A "Features: Customer Experience Essentials" table_columns block sat here
@@ -1736,7 +1736,7 @@ tag_overrides:
       # Wave 3 renames (2026-07-27): 26 CRITICAL commands whose name gave an
       # agent no hint what they do. Each keeps its OLD name as a HIDDEN alias
       # (renderer emits it from original_command_name), so nothing scripted
-      # breaks. Scope and rejected alternatives: tools/CLAUDE.md.
+      # breaks. Scope and rejected alternatives: docs/architecture/cli-surface-decisions.md.
         "create-purge": "delete-recordings-recycle"
     "DECT Devices Settings":
       command_name_overrides:
@@ -2342,7 +2342,7 @@ tag_overrides:
       # Wave 3 renames (2026-07-27): 26 CRITICAL commands whose name gave an
       # agent no hint what they do. Each keeps its OLD name as a HIDDEN alias
       # (renderer emits it from original_command_name), so nothing scripted
-      # breaks. Scope and rejected alternatives: tools/CLAUDE.md.
+      # breaks. Scope and rejected alternatives: docs/architecture/cli-surface-decisions.md.
         "create-purge": "delete-recordings-recycle"
   webex-meetings.json:
     "Preferences":
@@ -2350,14 +2350,14 @@ tag_overrides:
       # Wave 3 renames (2026-07-27): 26 CRITICAL commands whose name gave an
       # agent no hint what they do. Each keeps its OLD name as a HIDDEN alias
       # (renderer emits it from original_command_name), so nothing scripted
-      # breaks. Scope and rejected alternatives: tools/CLAUDE.md.
+      # breaks. Scope and rejected alternatives: docs/architecture/cli-surface-decisions.md.
         "create-delete": "delete-delegate-emails"
     # 2026-09-08: upstream inserted /group/meetings*, which sorts before
     # /meetings*, and _derive_command_name hands the bare verb to the first
     # operation of each type it reaches — so `meetings create` silently became
     # POST /group/meetings/controls ("Update Group Meeting Control Status") and
     # `meetings update` became PATCH /group/meetings/{id} ("Patch a Group
-    # Meeting"). Check 22 caught it before the regen; see tools/CLAUDE.md
+    # Meeting"). Check 22 caught it before the regen; see docs/architecture/cli-surface-decisions.md
     # "Check 22 — the command-name lock". `--name-lock-diff` on a probe render
     # printed exactly three moves:
     #   MOVED meetings create          locked POST /meetings     now POST /group/meetings/controls
@@ -2388,7 +2388,7 @@ tag_overrides:
       # Wave 3 renames (2026-07-27): 26 CRITICAL commands whose name gave an
       # agent no hint what they do. Each keeps its OLD name as a HIDDEN alias
       # (renderer emits it from original_command_name), so nothing scripted
-      # breaks. Scope and rejected alternatives: tools/CLAUDE.md.
+      # breaks. Scope and rejected alternatives: docs/architecture/cli-surface-decisions.md.
         "delete": "delete-customers"
   webex-messaging.json:
     # Audit finding #8 (2026-07-28): the BARE `list` under `hds` returns

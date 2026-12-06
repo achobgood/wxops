@@ -318,7 +318,7 @@ class TestRenderSettingsGet:
         assert "rest_get" in code
         # Was `print_json(result)` until 2026-07-25, when all six render paths
         # were moved onto the shared `_render_output_options` + `emit()` pair so
-        # every command gained --output/--fields (tools/CLAUDE.md, Decision
+        # every command gained --output/--fields (docs/architecture/cli-surface-decisions.md, Decision
         # Record). `emit` IS the rendering contract now; print_json survives
         # only inside create's id-extraction branch.
         assert "emit(result" in code

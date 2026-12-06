@@ -9,7 +9,7 @@ Task 15):
 The other ten Custom Function commands are generated from the CC spec's
 `Functions` tag (`cc_functions.py`). This one is hand-written because
 `POST /v1/{orgId}/functions/{id}:test` was removed from the published spec
-upstream on 2026-07-26 (`tools/CLAUDE.md`) while the endpoint is still live.
+upstream on 2026-07-26 (`docs/architecture/cli-surface-decisions.md`) while the endpoint is still live.
 `register(app)` mounts it onto the generated cc-functions Typer app
 (`_lazy.GROUP_EXTENSIONS`).
 

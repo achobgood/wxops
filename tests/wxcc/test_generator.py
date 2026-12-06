@@ -580,7 +580,7 @@ class TestRenderer:
         """A required body scalar renders as an OPTIONAL flag, and a missing one
         exits 1 before any request. wxcc also checked a --json-body; wxcli
         sends a --json-body as given and lets the server judge it (the
-        ordinary body rule, tools/CLAUDE.md ADR-16 note)."""
+        ordinary body rule, docs/architecture/cli-surface-decisions.md ADR-16 note)."""
         code = widgets(tmp_path)
         assert 'name: str = typer.Option(None, "--name"' in code
         assert 'typer.Option(..., "--name"' not in code

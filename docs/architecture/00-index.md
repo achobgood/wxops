@@ -61,6 +61,7 @@ If you're trying to understand or modify something, start here:
 | Modify the migration pipeline | 01 §2c (Migration Data Flow) | 02 ADR-3/4/5/6 (migration ADRs) |
 | Debug a failing API call or command | 03 §1 (Failure Modes) | 04 §3 (Debugging Playbook) |
 | Understand why a design choice was made | 02 (Decisions) | 05 (Purpose — constraints and tradeoffs) |
+| Change a generated command's flags, names, paging, output or help | `cli-surface-decisions.md` (search it for the flag or command name; moved out of `tools/CLAUDE.md` 2026-12-06) | 02 ADR-1, ADR-7; `tools/CLAUDE.md` Generator Rules |
 | Add a new skill or modify the builder agent | 02 ADR-8 (Playbook Structure) | 01 §1 (Module Inventory, agents/skills rows) |
 | Understand cleanup deletion ordering | 03 §1b (Cleanup Failures) | 01 §3 (Key Abstractions — dependency DAG) |
 | Add or change a drift-gate check, or clear a weekly spec-sync failure | `tools/CLAUDE.md` (drift-gate section) | 02 ADR-9 (drift gate), ADR-13 (checks 23-30 and how each is cleared), ADR-14 (check 31), ADR-16 (check 32), ADR-18 (check 33); `docs/spec-sync-contract.md` §4/§6 |

@@ -111,10 +111,12 @@ def _satisfies(line: str, kind: str) -> bool:
 
 
 def test_known_issue_citations_resolve():
-    # The 3 code/maintainer lines outside the bundle: the comment in common.py and tools/CLAUDE.md.
+    # The 3 code/maintainer lines outside the bundle: the comment in common.py and the
+    # `--all` paging entry of the CLI-surface decision record (moved out of tools/CLAUDE.md
+    # into docs/architecture/cli-surface-decisions.md on 2026-12-06).
     code = (REPO / "src/wxcli/common.py").read_text()
     assert "wxcli-behavior.md" in code and "CLAUDE.md known issue #7" not in code
-    tools_md = (REPO / "tools/CLAUDE.md").read_text()
+    tools_md = (REPO / "docs/architecture/cli-surface-decisions.md").read_text()
     assert "docs/reference/wxcli-behavior.md" in tools_md and "CLAUDE.md`'s Common Flags section" not in tools_md
 
     bad = []
