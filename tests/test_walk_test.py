@@ -396,13 +396,35 @@ def test_directory_read_token_matches_any_file_below_it():
     assert score.score_case(CASE[15], events)["passed"] is True
 
 
-def test_bash_route_is_tool_bash_and_continue_message_counts_as_blocked():
-    events = [_init(), *_turn(_tu("Bash", command="grep -ri queue docs")), _result("x")]
-    row = score.score_case(CASE[1], events)
-    assert row["route"] == "tool:Bash"
-    assert row["passed"] is False
-    assert "route not accepted" in row["reason"]
+def test_bash_alone_is_never_the_route_and_continue_message_counts_as_blocked():
+    events = [_init(), *_turn(_tu("Bash", command="ls")), _result("Not covered.")]
+    row = score.score_case(CASE[12], events)
+    assert row["route"] == "text"
+    assert row["shell_before_route"] == 1
+    assert row["passed"] is True
     assert "block did not fire" not in row["reason"]
+
+
+def test_bash_then_agent_routes_to_the_agent():
+    events = [
+        _init(),
+        *_turn(_tu("Bash", command="ls")),
+        *_turn(_tu("Agent", subagent_type="wxops")),
+        _result("x"),
+    ]
+    row = score.score_case(CASE[11], events)
+    assert row["route"] == "agent:wxops"
+    assert row["shell_before_route"] == 1
+    assert row["passed"] is True
+
+
+def test_bash_then_ask_routes_to_ask():
+    ask = _tu("AskUserQuestion", questions=[{"question": "Contact Center or Calling?"}])
+    events = [_init(), *_turn(_tu("Bash", command="ls")), *_turn(ask), _result("Waiting.")]
+    row = score.score_case(CASE[3], events)
+    assert row["route"] == "ask"
+    assert row["shell_before_route"] == 1
+    assert row["passed"] is True
 
 
 def test_either_hook_message_satisfies_the_block_check():
@@ -436,8 +458,8 @@ def test_monitor_counts_as_shell_and_toolsearch_is_never_a_route():
         _result("x"),
     ]
     row = score.score_case(CASE[1], events)
-    assert row["route"] == "tool:Monitor"
-    assert row["shell_before_route"] == 0
+    assert row["route"] == "agent:wxops"
+    assert row["shell_before_route"] == 1
     only_search = [_init(), *_turn(_tu("ToolSearch", query="x")), _result("Not covered.")]
     assert score.score_case(CASE[12], only_search)["route"] == "text"
 
@@ -638,3 +660,69 @@ def test_main_fails_a_listed_case_with_no_output_file(tmp_path):
     (tmp_path / "cases-run.txt").write_text("1\n12\n")
     assert score.main(tmp_path) == 1
     assert (tmp_path / "check.md").read_text().splitlines()[0] == "fail: case 12"
+
+
+# ---- MCP isolation --------------------------------------------------------
+
+
+def _clean_run(**init_lists):
+    return [_init(**init_lists), *_turn(_tu("Agent", subagent_type="wxops")), _result("x")]
+
+
+def test_undeclared_mcp_server_is_contamination_and_named():
+    events = _clean_run(mcp_servers=[
+        {"name": "wxcc-flow-builder", "status": "failed"},
+        {"name": "claude.ai Context7", "status": "connected"},
+        "claude.ai Vercel",
+    ])
+    row = score.score_case(CASE[1], events, {"wxcc-flow-builder"})
+    assert row["contaminated"] is True
+    assert row["passed"] is False
+    assert "claude.ai Context7" in row["reason"] and "claude.ai Vercel" in row["reason"]
+    assert "wxcc-flow-builder" not in row["reason"]
+
+
+def test_declared_mcp_servers_only_is_clean():
+    events = _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}, "supabase"])
+    row = score.score_case(CASE[1], events, {"wxcc-flow-builder", "supabase"})
+    assert row["contaminated"] is False
+    assert row["passed"] is True
+
+
+def test_mcp_check_is_skipped_without_a_declared_set_and_with_no_servers():
+    events = _clean_run(mcp_servers=[{"name": "claude.ai Context7"}])
+    assert score.score_case(CASE[1], events)["contaminated"] is False
+    assert score.score_case(CASE[1], _clean_run(), set())["contaminated"] is False
+
+
+def test_superpowers_check_still_fires_alongside_mcp_check():
+    events = _clean_run(skills=["superpowers:x"], mcp_servers=["claude.ai Gamma"])
+    row = score.score_case(CASE[1], events, set())
+    assert "superpowers" in row["reason"] and "claude.ai Gamma" in row["reason"]
+
+
+def _write_playbook_mcp(run_dir, servers):
+    (run_dir / "playbook").mkdir()
+    (run_dir / "playbook" / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
+
+
+def test_main_reads_the_playbook_mcp_json(tmp_path):
+    _write_playbook_mcp(tmp_path, {"wxcc-flow-builder": {}, "supabase": {}})
+    _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}]))
+    _write_case(tmp_path, 2, _clean_run(mcp_servers=[{"name": "claude.ai Notion"}]))
+    assert score.main(tmp_path) == 1
+    check = (tmp_path / "check.md").read_text()
+    assert check.splitlines()[0] == "fail: case 2"
+    assert "claude.ai Notion" in check
+
+
+def test_main_without_a_playbook_mcp_json_fails_closed(tmp_path):
+    _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}]))
+    assert score.main(tmp_path) == 1
+    assert "wxcc-flow-builder" in (tmp_path / "check.md").read_text()
+
+
+def test_run_sh_pins_every_session_to_the_playbook_mcp_config():
+    text = (HOOK_PY.parent / "run.sh").read_text()
+    assert '--strict-mcp-config --mcp-config "$OUT/playbook/.mcp.json"' in text
+    assert "refusing to run without MCP isolation" in text

@@ -44,6 +44,11 @@ BUNDLE="$REPO/src/wxcli/_playbook"
 { cmp "$OUT/playbook/CLAUDE.md" "$BUNDLE/CLAUDE.md" && diff -rq "$OUT/playbook/docs" "$BUNDLE/docs"; } \
   || { echo "walk-test: the playbook does not match $BUNDLE (CLAUDE.md or docs differ); aborting" >&2; exit 1; }
 
+# Sessions must load only the playbook's own MCP servers, never the account's
+# claude.ai connectors; without this file --strict-mcp-config has nothing to pin to.
+[ -f "$OUT/playbook/.mcp.json" ] \
+  || { echo "walk-test: $OUT/playbook/.mcp.json is missing after init; refusing to run without MCP isolation" >&2; exit 1; }
+
 cd "$OUT/playbook" || exit 1
 [ "$(pwd -P)" = "$OUT/playbook" ] || { echo "walk-test: not in $OUT/playbook after cd; aborting" >&2; exit 1; }
 
@@ -75,7 +80,7 @@ for c in cases:
 printf '%s\n' "$LISTING" | cut -f1 > "$OUT/cases-run.txt"
 
 while IFS=$'\t' read -r ID REQUEST; do
-  CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --max-budget-usd 1)
+  CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --strict-mcp-config --mcp-config "$OUT/playbook/.mcp.json" --max-budget-usd 1)
   if [ "$DRY" = 1 ]; then
     printf '%q ' "${CMD[@]}"
     printf '< /dev/null > %q\n' "$OUT/case-$ID.jsonl"

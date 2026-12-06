@@ -121,6 +121,26 @@ def _is_contaminated(inits: list[dict]) -> bool:
     return False
 
 
+def _foreign_mcp_servers(inits: list[dict], declared) -> list[str]:
+    """MCP servers the session loaded that the playbook's .mcp.json does not declare.
+
+    `declared` is None when the caller has no .mcp.json to compare with (the
+    check is then skipped); an empty set means every loaded server is foreign.
+    """
+    if declared is None:
+        return []
+    found: list[str] = []
+    for init in inits:
+        servers = init.get("mcp_servers") or []
+        if not isinstance(servers, list):
+            continue
+        for item in servers:
+            name = _name_of(item)
+            if name and name not in declared and name not in found:
+                found.append(name)
+    return found
+
+
 def _result_event(events: list[dict]) -> dict:
     results = [e for e in events if isinstance(e, dict) and e.get("type") == "result"]
     return results[-1] if results else {}
@@ -139,7 +159,7 @@ def _accepts(route: str, token: str) -> bool:
     return want in path if want.endswith("/") else path.endswith(want)
 
 
-def score_case(case: dict, events: list[dict]) -> dict:
+def score_case(case: dict, events: list[dict], declared_mcp=None) -> dict:
     inits = _init_events(events)
     root = next((str(i["cwd"]) for i in inits if i.get("cwd")), "")
     uses = _tool_uses(events)
@@ -151,7 +171,13 @@ def score_case(case: dict, events: list[dict]) -> dict:
             reads[0] if reads else None,
         )
     else:
-        route_at = next((n for n, u in enumerate(uses) if _is_blocked(u.get("name"))), None)
+        # A shell call (an orientation `ls`, a grep) is never the route: the hook
+        # tells the session to carry on, so the real first step comes after it.
+        route_at = next(
+            (n for n, u in enumerate(uses)
+             if _is_blocked(u.get("name")) and u.get("name") not in SHELL),
+            None,
+        )
     route = route_of(uses[route_at], root) if route_at is not None else "text"
     before = uses if route_at is None else uses[:route_at]
     result = _result_event(events)
@@ -163,7 +189,8 @@ def score_case(case: dict, events: list[dict]) -> dict:
     answer_ok = all(s in checked for s in case["text_must_contain"]) and not any(
         s in checked for s in case["fail_if_contains"]
     )
-    contaminated = _is_contaminated(inits)
+    foreign = _foreign_mcp_servers(inits, declared_mcp)
+    contaminated = _is_contaminated(inits) or bool(foreign)
     reasons = []
     if not result:
         reasons.append("no result event")
@@ -171,8 +198,10 @@ def score_case(case: dict, events: list[dict]) -> dict:
         reasons.append("session error: " + str(result.get("subtype") or "is_error"))
     if _unblocked(events, uses):
         reasons.append("block did not fire")
-    if contaminated:
-        reasons.append("contaminated")
+    if _is_contaminated(inits):
+        reasons.append("contaminated (superpowers)")
+    if foreign:
+        reasons.append("contaminated (MCP server not in the playbook's .mcp.json: " + ", ".join(foreign) + ")")
     if not any(_accepts(route, t) for t in case["accept"]):
         reasons.append("route not accepted")
     if not answer_ok:
@@ -205,6 +234,19 @@ def _load_events(path: Path) -> list[dict]:
     return events
 
 
+def _declared_mcp(path: Path) -> set[str]:
+    """Server names under mcpServers in the playbook's .mcp.json.
+
+    A missing or unreadable file gives the empty set, so any MCP server a
+    session loaded counts as foreign: the check fails closed.
+    """
+    try:
+        servers = json.loads(path.read_text(encoding="utf-8")).get("mcpServers")
+    except (OSError, ValueError, AttributeError):
+        return set()
+    return set(servers) if isinstance(servers, dict) else set()
+
+
 def main(run_dir: Path) -> int:
     run_dir = Path(run_dir)
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
@@ -215,13 +257,15 @@ def main(run_dir: Path) -> int:
         {int(x) for x in run_list.read_text().split() if x.isdigit()}
         if run_list.exists() else None
     )
+    declared = _declared_mcp(run_dir / "playbook" / ".mcp.json")
     rows = []
     for case in cases:
         path = run_dir / f"case-{case['id']}.jsonl"
         if ran is not None and case["id"] in ran:
-            rows.append((case, score_case(case, _load_events(path) if path.exists() else [])))
+            events = _load_events(path) if path.exists() else []
+            rows.append((case, score_case(case, events, declared)))
         elif ran is None and path.exists():
-            rows.append((case, score_case(case, _load_events(path))))
+            rows.append((case, score_case(case, _load_events(path), declared)))
     failed = [(c, row) for c, row in rows if not row["passed"]]
     if not rows:
         verdict = f"fail: no case results in {run_dir}"
