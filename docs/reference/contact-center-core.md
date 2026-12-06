@@ -27,38 +27,46 @@ Two path families exist:
 
 ---
 
-## Table of Contents
+## Contents
 
-1. [Agents (`cc-agents`)](#1-agents-cc-agents)
-2. [Agent Greetings (`cc-agent-greetings`)](#2-agent-greetings-cc-agent-greetings)
-3. [Agent Wellbeing (`cc-agent-wellbeing`)](#3-agent-wellbeing-cc-agent-wellbeing)
-4. [Users (`cc-users`)](#4-users-cc-users)
-5. [User Profiles (`cc-user-profiles`)](#5-user-profiles-cc-user-profiles)
-6. [Queues (`cc-queue`)](#6-queues-cc-queue)
-7. [Queue Statistics (`cc-queue-stats`)](#7-queue-statistics-cc-queue-stats)
-8. [Entry Points (`cc-entry-point`)](#8-entry-points-cc-entry-point)
-9. [Teams (`cc-team`)](#9-teams-cc-team)
-10. [Skills (`cc-skill`)](#10-skills-cc-skill)
-11. [Skill Profiles (`cc-skill-profile`)](#11-skill-profiles-cc-skill-profile)
-12. [Multimedia Profiles (`cc-multimedia-profile`)](#12-multimedia-profiles-cc-multimedia-profile)
-13. [Desktop Layouts (`cc-desktop-layout`)](#13-desktop-layouts-cc-desktop-layout)
-14. [Desktop Profiles (`cc-desktop-profile`)](#14-desktop-profiles-cc-desktop-profile)
-15. [Business Hours (`cc-business-hour`)](#15-business-hours-cc-business-hour)
-16. [Holiday Lists (`cc-holiday-list`)](#16-holiday-lists-cc-holiday-list)
-17. [Aux Codes (`cc-aux-code`)](#17-aux-codes-cc-aux-code)
-18. [Work Types (`cc-work-types`)](#18-work-types-cc-work-types)
-19. [Sites (`cc-site`)](#19-sites-cc-site)
-20. [Global Variables (`cc-global-vars`)](#20-global-variables-cc-global-vars)
-21. [Call Monitoring Schedules (`cc-monitoring-schedules`)](#21-call-monitoring-schedules-cc-monitoring-schedules)
-22. [Organization Settings (`cc-org-settings`)](#22-organization-settings-cc-org-settings)
-23. [Tenant Configuration (`cc-tenant-config`)](#23-tenant-configuration-cc-tenant-config)
-24. [Common Patterns](#24-common-patterns)
-25. [Gotchas](#25-gotchas)
-26. [See Also](#26-see-also)
+<!-- section-map: generated; do not edit by hand. Maintainers refresh it with the repo's section-map script. -->
 
-> **Note:** Agent summaries (`cc-agent-summaries`) are documented in [contact-center-analytics.md](contact-center-analytics.md) alongside the related AI and generated summary features.
+| Lines | Section |
+|---|---|
+| 5–12 | [Sources](#sources) |
+| 13–29 | [API Base and Authentication](#api-base-and-authentication) |
+| 71–159 | [1. Agents (`cc-agents`)](#1-agents-cc-agents) |
+| 160–228 | [2. Agent Greetings (`cc-agent-greetings`)](#2-agent-greetings-cc-agent-greetings) |
+| 229–293 | [3. Agent Wellbeing (`cc-agent-wellbeing`)](#3-agent-wellbeing-cc-agent-wellbeing) |
+| 294–402 | [4. Users (`cc-users`)](#4-users-cc-users) |
+| 403–485 | [5. User Profiles (`cc-user-profiles`)](#5-user-profiles-cc-user-profiles) |
+| 486–662 | [6. Queues (`cc-queue`)](#6-queues-cc-queue) |
+| 490–523 | ↳ [Endpoints](#endpoints-5) |
+| 524–536 | ↳ [Key Parameters](#key-parameters-3) |
+| 537–618 | ↳ [CLI Examples](#cli-examples-5) |
+| 619–662 | ↳ [Raw HTTP](#raw-http-5) |
+| 663–699 | [7. Queue Statistics (`cc-queue-stats`)](#7-queue-statistics-cc-queue-stats) |
+| 700–776 | [8. Entry Points (`cc-entry-point`)](#8-entry-points-cc-entry-point) |
+| 777–854 | [9. Teams (`cc-team`)](#9-teams-cc-team) |
+| 855–947 | [10. Skills (`cc-skill`)](#10-skills-cc-skill) |
+| 948–1020 | [11. Skill Profiles (`cc-skill-profile`)](#11-skill-profiles-cc-skill-profile) |
+| 1021–1104 | [12. Multimedia Profiles (`cc-multimedia-profile`)](#12-multimedia-profiles-cc-multimedia-profile) |
+| 1105–1171 | [13. Desktop Layouts (`cc-desktop-layout`)](#13-desktop-layouts-cc-desktop-layout) |
+| 1172–1248 | [14. Desktop Profiles (`cc-desktop-profile`)](#14-desktop-profiles-cc-desktop-profile) |
+| 1249–1311 | [15. Business Hours (`cc-business-hour`)](#15-business-hours-cc-business-hour) |
+| 1312–1379 | [16. Holiday Lists (`cc-holiday-list`)](#16-holiday-lists-cc-holiday-list) |
+| 1380–1457 | [17. Aux Codes (`cc-aux-code`)](#17-aux-codes-cc-aux-code) |
+| 1458–1514 | [18. Work Types (`cc-work-types`)](#18-work-types-cc-work-types) |
+| 1515–1574 | [19. Sites (`cc-site`)](#19-sites-cc-site) |
+| 1575–1656 | [20. Global Variables (`cc-global-vars`)](#20-global-variables-cc-global-vars) |
+| 1657–1762 | [21. Call Monitoring Schedules (`cc-monitoring-schedules`)](#21-call-monitoring-schedules-cc-monitoring-schedules) |
+| 1763–1844 | [22. Organization Settings (`cc-org-settings`)](#22-organization-settings-cc-org-settings) |
+| 1845–1912 | [23. Tenant Configuration (`cc-tenant-config`)](#23-tenant-configuration-cc-tenant-config) |
+| 1913–1969 | [24. Common Patterns](#24-common-patterns) |
+| 1970–2051 | [25. Gotchas](#25-gotchas) |
+| 2052–2062 | [26. See Also](#26-see-also) |
 
----
+<!-- /section-map -->
 
 ## 1. Agents (`cc-agents`)
 

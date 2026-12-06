@@ -4,6 +4,113 @@
 
 FlowIR is Cisco's intermediate representation format for Flow Designer flows. It is the documented, API-supported format for programmatic flow building via the v2 REST API and MCP server. FlowIR is NOT the proprietary export JSON — the server resolves FlowIR into the full internal format (activity UUIDs, connector IDs, event spec IDs, diagram coordinates) automatically.
 
+## Contents
+
+<!-- section-map: generated; do not edit by hand. Maintainers refresh it with the repo's section-map script. -->
+
+| Lines | Section |
+|---|---|
+| 114–185 | [1. REST API Endpoints](#1-rest-api-endpoints) |
+| 186–257 | [2. FlowIR Structure](#2-flowir-structure) |
+| 258–326 | [3. Variables](#3-variables) |
+| 327–358 | [4. Nodes](#4-nodes) |
+| 359–398 | [5. Edges](#5-edges) |
+| 399–488 | [6. Event Flows](#6-event-flows) |
+| 489–1048 | [7. Activity Reference — Tested Property Patterns](#7-activity-reference--tested-property-patterns) |
+| 493–516 | ↳ [start (NewContact) — ✅ TESTED](#start-newcontact---tested) |
+| 517–554 | ↳ [play-message — ✅ TESTED](#play-message---tested) |
+| 555–583 | ↳ [ivr-menu (Menu) — ✅ TESTED](#ivr-menu-menu---tested) |
+| 584–622 | ↳ [set-variable — ✅ TESTED](#set-variable---tested) |
+| 623–639 | ↳ [condition-activity — ✅ TESTED](#condition-activity---tested) |
+| 640–663 | ↳ [bridged-transfer — ✅ TESTED](#bridged-transfer---tested) |
+| 664–676 | ↳ [blind-transfer — ✅ TESTED](#blind-transfer---tested) |
+| 677–695 | ↳ [business-hours — ✅ TESTED](#business-hours---tested) |
+| 696–710 | ↳ [disconnect-contact — ✅ TESTED](#disconnect-contact---tested) |
+| 711–795 | ↳ [queue-contact — ✅ TESTED](#queue-contact---tested) |
+| 796–871 | ↳ [http-request-v2 — ✅ TESTED](#http-request-v2---tested) |
+| 872–892 | ↳ [fn-activity (Function) — FROM REAL FLOW](#fn-activity-function--from-real-flow) |
+| 893–929 | ↳ [ivr-collectdigits (Collect Digits) — ✅ TESTED](#ivr-collectdigits-collect-digits---tested) |
+| 930–964 | ↳ [ivr-virtualassistantvoice (Virtual Agent V2) — ✅ TESTED](#ivr-virtualassistantvoice-virtual-agent-v2---tested) |
+| 965–976 | ↳ [play-music — ✅ TESTED](#play-music---tested) |
+| 977–988 | ↳ [callback — ✅ TESTED](#callback---tested) |
+| 989–999 | ↳ [case-statement (Case) — ✅ TESTED](#case-statement-case---tested) |
+| 1000–1016 | ↳ [parse-activity (Parse) — ✅ TESTED](#parse-activity-parse---tested) |
+| 1017–1030 | ↳ [bre-request (BRE Request) — ✅ TESTED](#bre-request-bre-request---tested) |
+| 1031–1048 | ↳ [subflow-handoff (Subflow) — FROM REGISTRY](#subflow-handoff-subflow--from-registry) |
+| 1049–1529 | [7b. Additional Activity Properties](#7b-additional-activity-properties) |
+| 1053–1063 | ↳ [screen-pop (Screen Pop) — ✅ TESTED](#screen-pop-screen-pop---tested) |
+| 1064–1074 | ↳ [record (Record) — ✅ TESTED](#record-record---tested) |
+| 1075–1080 | ↳ [RecordingControl (Recording Control) — ✅ TESTED](#recordingcontrol-recording-control---tested) |
+| 1081–1100 | ↳ [scheduled-callback (Schedule Callback) — ✅ TESTED](#scheduled-callback-schedule-callback---tested) |
+| 1101–1125 | ↳ [queue-to-agent (Queue To Agent) — ✅ TESTED](#queue-to-agent-queue-to-agent---tested) |
+| 1126–1154 | ↳ [queue-lookup (Get Queue Info) — ✅ TESTED](#queue-lookup-get-queue-info---tested) |
+| 1155–1191 | ↳ [advanced-queue-info (Advanced Queue Info) — ✅ TESTED](#advanced-queue-info-advanced-queue-info---tested) |
+| 1192–1216 | ↳ [escalate-cdg (Escalate Call Distribution Group) — ✅ TESTED](#escalate-cdg-escalate-call-distribution-group---tested) |
+| 1217–1227 | ↳ [set-announcement (Set Announcement) — ✅ TESTED](#set-announcement-set-announcement---tested) |
+| 1228–1235 | ↳ [send-digits (Send Digits) — ✅ TESTED](#send-digits-send-digits---tested) |
+| 1236–1261 | ↳ [set-contact-priority (Set Contact Priority) — ✅ TESTED](#set-contact-priority-set-contact-priority---tested) |
+| 1262–1271 | ↳ [percent-allocation (Percent Allocation) — ✅ TESTED](#percent-allocation-percent-allocation---tested) |
+| 1272–1279 | ↳ [wait-activity (Wait) — ✅ TESTED](#wait-activity-wait---tested) |
+| 1280–1287 | ↳ [hand-off (GoTo) — ✅ TESTED](#hand-off-goto---tested) |
+| 1288–1300 | ↳ [generate-otp (Generate OTP) — ✅ TESTED](#generate-otp-generate-otp---tested) |
+| 1301–1314 | ↳ [verify-otp (Verify OTP) — ✅ TESTED](#verify-otp-verify-otp---tested) |
+| 1315–1326 | ↳ [cryptographic-hash (Cryptographic Hash) — ✅ TESTED](#cryptographic-hash-cryptographic-hash---tested) |
+| 1327–1337 | ↳ [upload-audio (Upload Audio) — ✅ TESTED](#upload-audio-upload-audio---tested) |
+| 1338–1345 | ↳ [start-media-stream (Start Media Stream) — ✅ TESTED](#start-media-stream-start-media-stream---tested) |
+| 1346–1356 | ↳ [call-progress-analysis (Call Progress Analysis) — ✅ TESTED](#call-progress-analysis-call-progress-analysis---tested) |
+| 1357–1364 | ↳ [LiveCallerSentiment (Live Caller Sentiment) — ⚠️ FEATURE-GATED](#livecallersentiment-live-caller-sentiment---feature-gated) |
+| 1365–1379 | ↳ [queue-reservation (Queue Reservation) — ⚠️ FEATURE-GATED](#queue-reservation-queue-reservation---feature-gated) |
+| 1380–1400 | ↳ [flow-test-activity (Test Activity Flow) — ⚠️ FEATURE-GATED](#flow-test-activity-test-activity-flow---feature-gated) |
+| 1401–1412 | ↳ [Feedback (Feedback) — ✅ TESTED](#feedback-feedback---tested) |
+| 1413–1429 | ↳ [Feedback-V2 (Feedback V2) — ✅ TESTED](#feedback-v2-feedback-v2---tested) |
+| 1430–1439 | ↳ [SetCallerID (Set Caller ID) — ✅ TESTED](#setcallerid-set-caller-id---tested) |
+| 1440–1460 | ↳ [set-whisperannouncement (Set Whisper Announcement) — ✅ TESTED](#set-whisperannouncement-set-whisper-announcement---tested) |
+| 1461–1487 | ↳ [ivr-virtualassistant (Virtual Agent v1) — ✅ TESTED](#ivr-virtualassistant-virtual-agent-v1---tested) |
+| 1488–1513 | ↳ [http-request (HTTP Request v1) — ✅ TESTED](#http-request-http-request-v1---tested) |
+| 1514–1517 | ↳ [NewSubFlowStart (Start Subflow)](#newsubflowstart-start-subflow) |
+| 1518–1521 | ↳ [end-subflow (End Subflow)](#end-subflow-end-subflow) |
+| 1522–1525 | ↳ [end (End Flow)](#end-end-flow) |
+| 1526–1529 | ↳ [Event (Event Handler)](#event-event-handler) |
+| 1530–1602 | [8. Complete Activity Registry](#8-complete-activity-registry) |
+| 1603–1724 | [9. Validate → Create Workflow](#9-validate--create-workflow) |
+| 1725–1735 | [10. Common Validation Errors](#10-common-validation-errors) |
+| 1736–2036 | [11. Gotchas and Lessons Learned](#11-gotchas-and-lessons-learned) |
+| 1738–1749 | ↳ [FlowIR vs Proprietary Export JSON](#flowir-vs-proprietary-export-json) |
+| 1750–1753 | ↳ [Connector Field Redundancy](#connector-field-redundancy) |
+| 1754–1757 | ↳ [Global Variables Require Full Metadata](#global-variables-require-full-metadata) |
+| 1758–1761 | ↳ [Queue Creation Is Not Available via Flow APIs](#queue-creation-is-not-available-via-flow-apis) |
+| 1762–1765 | ↳ [Set Variable Double Declaration](#set-variable-double-declaration) |
+| 1766–1783 | ↳ [Activity Output Variable References (FC1038)](#activity-output-variable-references-fc1038) |
+| 1784–1787 | ↳ [Queue Contact `default` Edge Condition Warning](#queue-contact-default-edge-condition-warning) |
+| 1788–1791 | ↳ [Bridged Transfer Has No Success Port](#bridged-transfer-has-no-success-port) |
+| 1792–1802 | ↳ [Node Names vs IDs in Edges](#node-names-vs-ids-in-edges) |
+| 1803–1806 | ↳ [MCP list_flows Bug](#mcp-listflows-bug) |
+| 1807–1820 | ↳ [RadioGroupWithValue Pattern](#radiogroupwithvalue-pattern) |
+| 1821–1832 | ↳ [RadioGroup Pattern (Direct Value, No Suffix)](#radiogroup-pattern-direct-value-no-suffix) |
+| 1833–1846 | ↳ [Select Pattern (Dual-Format Name Fields)](#select-pattern-dual-format-name-fields) |
+| 1847–1854 | ↳ [Implicit Output Ports](#implicit-output-ports) |
+| 1855–1860 | ↳ [Feature-Gated Activities](#feature-gated-activities) |
+| 1861–1870 | ↳ [Subflow Creation via FlowIR Import — REQUIRES the flowType Query Param](#subflow-creation-via-flowir-import--requires-the-flowtype-query-param) |
+| 1871–1877 | ↳ [Required Fields May Not Be Truly Conditional](#required-fields-may-not-be-truly-conditional) |
+| 1878–1886 | ↳ [Property Name Mismatches Between API Layers](#property-name-mismatches-between-api-layers) |
+| 1887–1901 | ↳ [`fnName` Dropped on Export/Copy Breaks Round-Trips (Function Activities)](#fnname-dropped-on-exportcopy-breaks-round-trips-function-activities) |
+| 1902–1939 | ↳ [`save-draft` of a FlowV2 Body Corrupts the UI Diagram ("Cannot find factory")](#save-draft-of-a-flowv2-body-corrupts-the-ui-diagram-cannot-find-factory) |
+| 1940–1976 | ↳ [Working CLI Workaround: `save-draft` → remap widget `type` → `import-ui`](#working-cli-workaround-save-draft--remap-widget-type--import-ui) |
+| 1977–1980 | ↳ [v1 flows:import Is Multipart (Contract Mislabels It)](#v1-flowsimport-is-multipart-contract-mislabels-it) |
+| 1981–1984 | ↳ [v1 Merge-Patch Ignores Flow Metadata](#v1-merge-patch-ignores-flow-metadata) |
+| 1985–1988 | ↳ [test-expr Bindings Are a Map, Not an Array](#test-expr-bindings-are-a-map-not-an-array) |
+| 1989–2008 | ↳ [Cascading Choices](#cascading-choices) |
+| 2009–2014 | ↳ [`choices` Uses a Different Registry — `ReceiveMessage` and `SendCustomMessage` Cannot Be Imported](#choices-uses-a-different-registry--receivemessage-and-sendcustommessage-cannot-be-imported) |
+| 2015–2020 | ↳ [HTTP Connector Choices (`http-request-v2` `connectorId`)](#http-connector-choices-http-request-v2-connectorid) |
+| 2021–2024 | ↳ [`list-all-latest` Returns 500 Org-Wide](#list-all-latest-returns-500-org-wide) |
+| 2025–2028 | ↳ [SUBFLOW Templates Return 404](#subflow-templates-return-404) |
+| 2029–2032 | ↳ [Edges Reference Node `name`, Not `id`](#edges-reference-node-name-not-id) |
+| 2033–2036 | ↳ [`copy` Returns 500 on Structurally-Incomplete Flows](#copy-returns-500-on-structurally-incomplete-flows) |
+| 2037–2107 | [12. Property Input Type Summary](#12-property-input-type-summary) |
+| 2108–2113 | [See Also](#see-also) |
+
+<!-- /section-map -->
+
 ## 1. REST API Endpoints
 
 Base URL: `https://flow-store.produs1.ciscoccservice.com/flow-store`
