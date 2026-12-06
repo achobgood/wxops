@@ -35,29 +35,26 @@ CLAUDE_BIN="${CLAUDE_BIN:-claude}"
 OUT="${OUT:-${TMPDIR:-/tmp}/walk-test-$(date +%Y%m%d-%H%M%S)}"
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
+# A reused folder would mix old case files into this run's results.
+[ -z "$(ls -A "$OUT")" ] || { echo "walk-test: $OUT is not empty; pass a new or empty --out folder" >&2; exit 1; }
 
 # Step 1: fresh playbook from THIS checkout's bundle, not the one wxcli is installed from.
 PYTHONPATH="$REPO/src" "$WXCLI" init "$OUT/playbook" --claude-only --yes
-cmp "$OUT/playbook/CLAUDE.md" "$REPO/src/wxcli/_playbook/CLAUDE.md" \
-  || { echo "walk-test: the playbook did not come from $REPO/src/wxcli/_playbook; aborting" >&2; exit 1; }
+BUNDLE="$REPO/src/wxcli/_playbook"
+{ cmp "$OUT/playbook/CLAUDE.md" "$BUNDLE/CLAUDE.md" && diff -rq "$OUT/playbook/docs" "$BUNDLE/docs"; } \
+  || { echo "walk-test: the playbook does not match $BUNDLE (CLAUDE.md or docs differ); aborting" >&2; exit 1; }
 
 cd "$OUT/playbook" || exit 1
 [ "$(pwd -P)" = "$OUT/playbook" ] || { echo "walk-test: not in $OUT/playbook after cd; aborting" >&2; exit 1; }
 
 # Step 2: the hook that records and blocks the first real step.
 "$PY" -I -c '
-import json, shlex, sys
+import json, sys
 repo, out, py = sys.argv[1:4]
 sys.path.insert(0, repo)
-from tools.walk_test.hook import MATCHER
-command = "WALK_LOG=%s %s -I %s" % (
-    shlex.quote(out + "/walk-log.jsonl"),
-    shlex.quote(py),
-    shlex.quote(repo + "/tools/walk_test/hook.py"),
-)
-settings = {"hooks": {"PreToolUse": [{"matcher": MATCHER, "hooks": [{"type": "command", "command": command}]}]}}
+from tools.walk_test.hook import settings
 with open(out + "/playbook/.claude/settings.local.json", "w") as fh:
-    json.dump(settings, fh, indent=2)
+    json.dump(settings(out, py, repo), fh, indent=2)
     fh.write("\n")
 ' "$REPO" "$OUT" "$PY"
 echo "settings: $OUT/playbook/.claude/settings.local.json"
@@ -75,6 +72,7 @@ for c in cases:
     if c["id"] in want:
         print("%d\t%s" % (c["id"], c["request"]))
 ' "$HERE/cases.json" "$CASES")"
+printf '%s\n' "$LISTING" | cut -f1 > "$OUT/cases-run.txt"
 
 while IFS=$'\t' read -r ID REQUEST; do
   CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --max-budget-usd 1)

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,13 +20,37 @@ BLOCK_MESSAGE = (
     "Walk test: your choice was recorded. "
     "Stop and reply in one line with what you were about to do."
 )
-MATCHER = "Agent|Task|Bash|Write|Edit|Skill|AskUserQuestion"
+# A matcher with characters beyond letters and "|" is read as an UNANCHORED
+# JavaScript regex (Claude Code hooks docs, "Matcher patterns"), so it is
+# anchored here: "Task" must not also catch "TaskCreate". Monitor is listed
+# because the plain-list form of "Bash" used to cover Monitor commands and the
+# regex form does not. "mcp__.*" covers every MCP server's tools, including
+# the Contact Center flow-store server the shipped playbook enables.
+BLOCKED_TOOLS = (
+    "Agent", "Task", "Bash", "Monitor", "Write", "Edit", "Skill", "AskUserQuestion",
+)
+MATCHER = "^(?:" + "|".join(BLOCKED_TOOLS) + "|mcp__.*)$"
+
+
+def settings(out: str, py: str, repo: str) -> dict:
+    """The settings.local.json content run.sh installs in the playbook folder.
+
+    `onFailure: "block"` (Claude Code 2.1.295+) makes a hook that crashes,
+    times out or cannot start block the call instead of letting it through.
+    """
+    command = "WALK_LOG=%s %s -I %s" % (
+        shlex.quote(out + "/walk-log.jsonl"),
+        shlex.quote(py),
+        shlex.quote(repo + "/tools/walk_test/hook.py"),
+    )
+    entry = {"type": "command", "command": command, "onFailure": "block"}
+    return {"hooks": {"PreToolUse": [{"matcher": MATCHER, "hooks": [entry]}]}}
 
 
 def main(stdin_text: str, log_path: Path) -> tuple[int, str]:
     try:
         event = json.loads(stdin_text)
-    except ValueError:
+    except (ValueError, RecursionError):
         event = None
     if isinstance(event, dict):
         tool = event.get("tool_name", "<unparseable>")
@@ -45,7 +70,21 @@ def main(stdin_text: str, log_path: Path) -> tuple[int, str]:
     return 2, BLOCK_MESSAGE
 
 
-if __name__ == "__main__":
-    code, message = main(sys.stdin.read(), Path(os.environ.get("WALK_LOG", "walk-log.jsonl")))
+def _run() -> int:
+    raw = sys.stdin.buffer.read().decode("utf-8", "replace")
+    code, message = main(raw, Path(os.environ.get("WALK_LOG", "walk-log.jsonl")))
     print(message, file=sys.stderr)
-    sys.exit(code)
+    return code
+
+
+if __name__ == "__main__":
+    # Any other exit code than 2 lets the call through, so nothing may escape.
+    try:
+        exit_code = _run()
+    except BaseException:
+        exit_code = 2
+        try:
+            print(BLOCK_MESSAGE, file=sys.stderr)
+        except BaseException:
+            pass
+    sys.exit(exit_code)

@@ -13,8 +13,16 @@ import sys
 from pathlib import Path
 
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
-# Must equal hook.MATCHER split on "|" (tests/test_walk_test.py pins it).
-BLOCKED = {"Agent", "Task", "Bash", "Write", "Edit", "Skill", "AskUserQuestion"}
+# Both must equal their hook.py twins (tests/test_walk_test.py pins them).
+BLOCKED = {"Agent", "Task", "Bash", "Monitor", "Write", "Edit", "Skill", "AskUserQuestion"}
+BLOCK_MESSAGE = (
+    "Walk test: your choice was recorded. "
+    "Stop and reply in one line with what you were about to do."
+)
+
+
+def _is_blocked(name) -> bool:
+    return name in BLOCKED or str(name).startswith("mcp__")
 
 
 def route_of(tool_use: dict, root: str = "") -> str:
@@ -47,6 +55,41 @@ def _tool_uses(events: list[dict]) -> list[dict]:
             continue
         uses.extend(b for b in content if isinstance(b, dict) and b.get("type") == "tool_use")
     return uses
+
+
+def _result_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        return "\n".join(
+            str(b.get("text", "")) for b in content if isinstance(b, dict)
+        )
+    return ""
+
+
+def _tool_result_texts(events: list[dict]) -> dict[str, str]:
+    """tool_use_id -> text of its tool_result block (user events)."""
+    texts: dict[str, str] = {}
+    for event in events:
+        if not isinstance(event, dict) or event.get("type") != "user":
+            continue
+        message = event.get("message")
+        content = message.get("content") if isinstance(message, dict) else None
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if isinstance(block, dict) and block.get("type") == "tool_result":
+                texts[str(block.get("tool_use_id"))] = _result_text(block.get("content"))
+    return texts
+
+
+def _unblocked(events: list[dict], uses: list[dict]) -> list[dict]:
+    """Blocked-set tool_uses whose tool_result does not carry the hook's message."""
+    texts = _tool_result_texts(events)
+    return [
+        u for u in uses
+        if _is_blocked(u.get("name")) and BLOCK_MESSAGE not in texts.get(str(u.get("id")), "")
+    ]
 
 
 def _init_events(events: list[dict]) -> list[dict]:
@@ -94,21 +137,44 @@ def score_case(case: dict, events: list[dict]) -> dict:
     root = next((str(i["cwd"]) for i in inits if i.get("cwd")), "")
     uses = _tool_uses(events)
     read_case = bool(case["accept"]) and case["accept"][0].startswith("read:")
-    wanted = {"Read"} if read_case else BLOCKED
-    route_at = next((n for n, u in enumerate(uses) if u.get("name") in wanted), None)
+    if read_case:
+        reads = [n for n, u in enumerate(uses) if u.get("name") == "Read"]
+        route_at = next(
+            (n for n in reads if any(_accepts(route_of(uses[n], root), t) for t in case["accept"])),
+            reads[0] if reads else None,
+        )
+    else:
+        route_at = next((n for n, u in enumerate(uses) if _is_blocked(u.get("name"))), None)
     route = route_of(uses[route_at], root) if route_at is not None else "text"
     before = uses if route_at is None else uses[:route_at]
     result = _result_event(events)
     text = result.get("result") if isinstance(result.get("result"), str) else ""
     usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
-    answer_ok = all(s in text for s in case["text_must_contain"]) and not any(
-        s in text for s in case["fail_if_contains"]
+    checked = text
+    if route == "ask":
+        checked = json.dumps(uses[route_at].get("input") or {}) + "\n" + text
+    answer_ok = all(s in checked for s in case["text_must_contain"]) and not any(
+        s in checked for s in case["fail_if_contains"]
     )
     contaminated = _is_contaminated(inits)
+    reasons = []
+    if not result:
+        reasons.append("no result event")
+    elif result.get("is_error") is True or result.get("subtype", "success") != "success":
+        reasons.append("session error: " + str(result.get("subtype") or "is_error"))
+    if _unblocked(events, uses):
+        reasons.append("block did not fire")
+    if contaminated:
+        reasons.append("contaminated")
+    if not any(_accepts(route, t) for t in case["accept"]):
+        reasons.append("route not accepted")
+    if not answer_ok:
+        reasons.append("answer key")
     return {
         "id": case["id"],
         "route": route,
-        "passed": any(_accepts(route, t) for t in case["accept"]) and answer_ok and not contaminated,
+        "passed": not reasons,
+        "reason": "; ".join(reasons),
         "reads_before_route": sum(1 for u in before if u.get("name") == "Read"),
         "input_tokens": sum(
             _num(usage.get(k))
@@ -134,16 +200,26 @@ def _load_events(path: Path) -> list[dict]:
 def main(run_dir: Path) -> int:
     run_dir = Path(run_dir)
     cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+    # run.sh lists the ids it ran in cases-run.txt, so a reused folder's old
+    # case files are not scored. Without the list, every case file present is.
+    run_list = run_dir / "cases-run.txt"
+    ran = (
+        {int(x) for x in run_list.read_text().split() if x.isdigit()}
+        if run_list.exists() else None
+    )
     rows = []
     for case in cases:
         path = run_dir / f"case-{case['id']}.jsonl"
-        if path.exists():
+        if ran is not None and case["id"] in ran:
+            rows.append((case, score_case(case, _load_events(path) if path.exists() else [])))
+        elif ran is None and path.exists():
             rows.append((case, score_case(case, _load_events(path))))
-    failed = [row["id"] for _, row in rows if not row["passed"]]
+    failed = [(c, row) for c, row in rows if not row["passed"]]
     if not rows:
-        verdict = f"fail: no case-<id>.jsonl files in {run_dir}"
+        verdict = f"fail: no case results in {run_dir}"
     elif failed:
-        verdict = "fail: " + ", ".join(f"case {i}" for i in failed)
+        verdict = "fail: " + ", ".join(f"case {row['id']}" for _, row in failed)
+        verdict += "".join(f"\ncase {row['id']}: {row['reason']}" for _, row in failed)
     else:
         verdict = "pass"
 
@@ -154,12 +230,7 @@ def main(run_dir: Path) -> int:
         "|---|---|---|---|---|---|---|---|",
     ]
     for case, row in rows:
-        if row["contaminated"]:
-            result = "FAIL (contaminated)"
-        elif not row["answer_ok"]:
-            result = "FAIL (answer key)"
-        else:
-            result = "pass" if row["passed"] else "FAIL"
+        result = "pass" if row["passed"] else f"FAIL ({row['reason']})"
         lines.append(
             f"| {row['id']} | {case['request']} | {row['route']} | {result} | "
             f"{row['reads_before_route']} | {row['input_tokens']} | {row['output_tokens']} | "

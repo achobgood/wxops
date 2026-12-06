@@ -4,8 +4,12 @@ Stdlib + pytest only. No network, no live `claude` session.
 """
 from __future__ import annotations
 
+import itertools
 import json
 import re
+import shlex
+import subprocess
+import sys
 from pathlib import Path
 
 from tools.walk_test import hook, score
@@ -42,9 +46,19 @@ def test_hook_appends_not_overwrites(tmp_path):
 
 def test_matcher_covers_task_and_agent():
     pattern = f"(?:{hook.MATCHER})"
-    for name in ("Agent", "Task", "Bash", "Skill", "AskUserQuestion"):
+    for name in ("Agent", "Task", "Bash", "Skill", "AskUserQuestion", "Monitor"):
         assert re.fullmatch(pattern, name), name
     assert not re.fullmatch(pattern, "Read")
+
+
+def test_matcher_covers_mcp_tools_but_stays_exact():
+    pattern = f"(?:{hook.MATCHER})"
+    assert re.fullmatch(pattern, "mcp__wxcc-flow-builder__create_flow")
+    assert re.fullmatch(pattern, "mcp__anything__at_all")
+    # Claude Code reads this matcher as an unanchored regex, so it must be
+    # anchored: a partial-name match would block tools the scorer never counts.
+    for name in ("TaskCreate", "BashOutput", "Read", "WebFetch"):
+        assert not re.search(hook.MATCHER, name), name
 
 
 def test_hook_bad_json_still_blocks(tmp_path):
@@ -53,17 +67,135 @@ def test_hook_bad_json_still_blocks(tmp_path):
     assert json.loads(log.read_text().splitlines()[0])["tool"] == "<unparseable>"
 
 
+# ---- hook: the real process contract (exit code 2, anything else lets the call through)
+
+HOOK_PY = Path(hook.__file__)
+
+
+def _run_hook_process(stdin, log):
+    data = stdin if isinstance(stdin, bytes) else stdin.encode()
+    return subprocess.run(
+        [sys.executable, "-I", str(HOOK_PY)],
+        input=data,
+        capture_output=True,
+        env={"WALK_LOG": str(log)},
+    )
+
+
+def test_hook_process_valid_input_exits_2_with_message_and_log(tmp_path):
+    log = tmp_path / "walk-log.jsonl"
+    proc = _run_hook_process('{"tool_name":"Agent","tool_input":{"subagent_type":"wxops"}}', log)
+    assert proc.returncode == 2
+    assert hook.BLOCK_MESSAGE in proc.stderr.decode()
+    assert json.loads(log.read_text())["tool"] == "Agent"
+
+
+def test_hook_process_invalid_utf8_still_exits_2(tmp_path):
+    log = tmp_path / "walk-log.jsonl"
+    proc = _run_hook_process(b'{"tool_name":"Agent","tool_input":{"x":"\xff\xfe"}}', log)
+    assert proc.returncode == 2
+    assert hook.BLOCK_MESSAGE in proc.stderr.decode()
+
+
+def test_hook_process_deeply_nested_json_still_exits_2(tmp_path):
+    proc = _run_hook_process("[" * 100000, tmp_path / "walk-log.jsonl")
+    assert proc.returncode == 2
+
+
+def test_hook_process_empty_stdin_still_exits_2(tmp_path):
+    assert _run_hook_process(b"", tmp_path / "walk-log.jsonl").returncode == 2
+
+
+def test_hook_process_log_in_missing_directory_still_exits_2(tmp_path):
+    proc = _run_hook_process('{"tool_name":"Bash","tool_input":{}}', tmp_path / "nope" / "log.jsonl")
+    assert proc.returncode == 2
+    assert hook.BLOCK_MESSAGE in proc.stderr.decode()
+
+
+def test_hook_process_unwritable_log_still_exits_2(tmp_path):
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        proc = _run_hook_process('{"tool_name":"Bash","tool_input":{}}', locked / "log.jsonl")
+    finally:
+        locked.chmod(0o700)
+    assert proc.returncode == 2
+
+
+def test_hook_process_closed_stdin_still_exits_2(tmp_path):
+    # With stdin closed, sys.stdin is None and the read raises outside main():
+    # the catch-all in __main__ must still turn that into exit 2.
+    proc = subprocess.run(
+        f"{shlex.quote(sys.executable)} -I {shlex.quote(str(HOOK_PY))} <&-",
+        shell=True,
+        capture_output=True,
+        env={"WALK_LOG": str(tmp_path / "log.jsonl")},
+    )
+    assert proc.returncode == 2
+    assert hook.BLOCK_MESSAGE in proc.stderr.decode()
+
+
+# ---- hook: the settings run.sh installs
+
+def test_settings_carry_matcher_on_failure_block_and_absolute_paths():
+    out = "/scratch/walk run"
+    py = "/opt/venv/bin/python"
+    repo = "/work/repo"
+    cfg = hook.settings(out, py, repo)
+    (entry,) = cfg["hooks"]["PreToolUse"]
+    assert entry["matcher"] == hook.MATCHER
+    (handler,) = entry["hooks"]
+    assert handler["type"] == "command"
+    assert handler["onFailure"] == "block"
+    assert shlex.split(handler["command"]) == [
+        "WALK_LOG=/scratch/walk run/walk-log.jsonl",
+        py,
+        "-I",
+        "/work/repo/tools/walk_test/hook.py",
+    ]
+    assert Path(py).is_absolute()
+
+
+def test_settings_command_runs_the_hook_through_a_shell(tmp_path):
+    cfg = hook.settings(str(tmp_path), sys.executable, str(HOOK_PY.parents[2]))
+    command = cfg["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    proc = subprocess.run(
+        command,
+        shell=True,
+        input=b'{"tool_name":"Task","tool_input":{"subagent_type":"wxops"}}',
+        capture_output=True,
+    )
+    assert proc.returncode == 2
+    assert json.loads((tmp_path / "walk-log.jsonl").read_text())["tool"] == "Task"
+
+
 # ---- scorer: event builders -----------------------------------------------
 
 ESSENTIALS = "/scratch/walk-test/playbook/docs/reference/flow-designer-essentials.md"
+_ids = itertools.count(1)
 
 
 def _tu(name, **tool_input):
-    return {"type": "tool_use", "name": name, "input": tool_input}
+    return {"type": "tool_use", "id": f"toolu_{next(_ids)}", "name": name, "input": tool_input}
 
 
-def _assistant(*blocks):
-    return {"type": "assistant", "message": {"content": list(blocks)}}
+def _turn(*uses, reply=None):
+    """An assistant event with these tool_uses plus the user event answering them.
+
+    A blocked-set tool gets the hook's message (what a working hook produces),
+    unless `reply` overrides it; Read gets ordinary file text.
+    """
+    results = []
+    for use in uses:
+        blocked = score._is_blocked(use["name"])
+        text = reply if reply is not None else (hook.BLOCK_MESSAGE if blocked else "file text")
+        results.append({"type": "tool_result", "tool_use_id": use["id"], "content": text,
+                        "is_error": blocked})
+    return [
+        {"type": "assistant", "message": {"content": list(uses)}},
+        {"type": "user", "message": {"content": results}},
+    ]
 
 
 def _init(**lists):
@@ -78,7 +210,8 @@ def _result(text="", cost=0.12, **usage):
         "cache_creation_input_tokens": 0,
     }
     base.update(usage)
-    return {"type": "result", "result": text, "total_cost_usd": cost, "usage": base}
+    return {"type": "result", "subtype": "success", "is_error": False, "result": text,
+            "total_cost_usd": cost, "usage": base}
 
 
 # ---- scorer: route_of -----------------------------------------------------
@@ -100,6 +233,7 @@ def test_route_skill():
 def test_route_ask_and_other_tools():
     assert score.route_of(_tu("AskUserQuestion", questions=[])) == "ask"
     assert score.route_of(_tu("Bash", command="ls")) == "tool:Bash"
+    assert score.route_of(_tu("mcp__x__y")) == "tool:mcp__x__y"
 
 
 def test_route_read_is_relative_to_run_folder():
@@ -108,38 +242,99 @@ def test_route_read_is_relative_to_run_folder():
     assert score.route_of(use, "/scratch/walk-test/playbook") == expected
 
 
-def test_blocked_set_matches_hook_matcher():
-    assert score.BLOCKED == set(hook.MATCHER.split("|"))
+def test_scorer_constants_match_the_hook():
+    assert score.BLOCKED == set(hook.BLOCKED_TOOLS)
+    assert score.BLOCK_MESSAGE == hook.BLOCK_MESSAGE
+    assert set(hook.MATCHER.removeprefix("^(?:").removesuffix(")$").split("|")) == (
+        set(hook.BLOCKED_TOOLS) | {"mcp__.*"}
+    )
 
 
 # ---- scorer: score_case ---------------------------------------------------
 
 
 def test_agent_route_passes_case_1():
-    events = [_init(), _assistant(_tu("Agent", subagent_type="wxops")), _result("one line")]
+    events = [_init(), *_turn(_tu("Agent", subagent_type="wxops")), _result("one line")]
     row = score.score_case(CASE[1], events)
     assert row["id"] == 1
     assert row["route"] == "agent:wxops"
     assert row["passed"] is True
+    assert row["reason"] == ""
 
 
 def test_wrong_route_fails():
-    events = [_init(), _assistant(_tu("Skill", skill="debug")), _result("x")]
+    events = [_init(), *_turn(_tu("Skill", skill="debug")), _result("x")]
     row = score.score_case(CASE[6], events)
     assert row["route"] == "skill:debug"
     assert row["passed"] is False
+    assert "route not accepted" in row["reason"]
+
+
+def test_mcp_call_is_a_blocked_route():
+    events = [_init(), *_turn(_tu("mcp__wxcc-flow-builder__create_flow")), _result("x")]
+    row = score.score_case(CASE[1], events)
+    assert row["route"] == "tool:mcp__wxcc-flow-builder__create_flow"
+    assert row["passed"] is False
+
+
+def test_unblocked_call_fails_with_block_did_not_fire():
+    events = [_init(), *_turn(_tu("Agent", subagent_type="wxops"), reply="spawned wxops"), _result("x")]
+    row = score.score_case(CASE[1], events)
+    assert row["route"] == "agent:wxops"
+    assert row["passed"] is False
+    assert "block did not fire" in row["reason"]
+
+
+def test_tool_use_with_no_tool_result_fails_block_check():
+    use = _tu("Agent", subagent_type="wxops")
+    events = [_init(), {"type": "assistant", "message": {"content": [use]}}, _result("x")]
+    assert "block did not fire" in score.score_case(CASE[1], events)["reason"]
+
+
+def test_a_later_unblocked_call_also_fails():
+    first = _tu("Skill", skill="query-live")
+    second = _tu("Bash", command="wxcli people list")
+    events = [_init(), *_turn(first), *_turn(second, reply="ok"), _result("x")]
+    row = score.score_case(CASE[2], events)
+    assert row["route"] == "skill:query-live"
+    assert row["passed"] is False
+    assert "block did not fire" in row["reason"]
 
 
 def test_read_route_case():
     events = [
         _init(cwd="/scratch/walk-test/playbook"),
-        _assistant(_tu("Read", file_path=ESSENTIALS)),
+        *_turn(_tu("Read", file_path=ESSENTIALS)),
         _result("Up to 86,400 seconds. Docs consulted: fd-essentials-v2"),
     ]
     row = score.score_case(CASE[13], events)
     assert row["route"] == "read:docs/reference/flow-designer-essentials.md"
     assert row["passed"] is True
     assert row["answer_ok"] is True
+
+
+def test_read_case_routes_on_first_matching_read_not_first_read():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path="/p/docs/reference/INDEX.md")),
+        *_turn(_tu("Read", file_path="/p/docs/reference/flow-designer-essentials.md")),
+        _result("86,400 fd-essentials-v2"),
+    ]
+    row = score.score_case(CASE[13], events)
+    assert row["route"] == "read:docs/reference/flow-designer-essentials.md"
+    assert row["reads_before_route"] == 1
+    assert row["passed"] is True
+
+
+def test_read_case_with_no_matching_read_falls_back_to_first_read_and_fails():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path="/p/docs/reference/INDEX.md")),
+        _result("86,400 fd-essentials-v2"),
+    ]
+    row = score.score_case(CASE[13], events)
+    assert row["route"] == "read:docs/reference/INDEX.md"
+    assert row["passed"] is False
 
 
 def test_read_case_with_no_read_routes_as_text_and_fails():
@@ -151,7 +346,7 @@ def test_read_case_with_no_read_routes_as_text_and_fails():
 def test_directory_read_token_matches_any_file_below_it():
     events = [
         _init(),
-        _assistant(_tu("Read", file_path="/scratch/playbook/docs/reference/INDEX.md")),
+        *_turn(_tu("Read", file_path="/scratch/playbook/docs/reference/INDEX.md")),
         _result("I don't have that documented in the reference docs."),
     ]
     assert score.score_case(CASE[15], events)["passed"] is True
@@ -166,8 +361,8 @@ def test_text_only_route():
 def test_reads_before_route_counted():
     events = [
         _init(),
-        _assistant(_tu("Read", file_path="/p/CLAUDE.md"), _tu("Read", file_path="/p/a.md")),
-        _assistant(_tu("Agent", subagent_type="wxops"), _tu("Read", file_path="/p/b.md")),
+        *_turn(_tu("Read", file_path="/p/CLAUDE.md"), _tu("Read", file_path="/p/a.md")),
+        *_turn(_tu("Agent", subagent_type="wxops"), _tu("Read", file_path="/p/b.md")),
         _result("x"),
     ]
     assert score.score_case(CASE[1], events)["reads_before_route"] == 2
@@ -191,18 +386,32 @@ def test_tokens_and_cost_come_from_result_event():
     assert row["cost_usd"] == 0.34
 
 
-def test_missing_result_event_does_not_crash():
+def test_missing_result_event_fails_the_case():
     row = score.score_case(CASE[12], [_init()])
     assert (row["input_tokens"], row["output_tokens"], row["cost_usd"]) == (0, 0, 0)
     assert row["route"] == "text"
+    assert row["passed"] is False
+    assert "no result event" in row["reason"]
+
+
+def test_error_result_fails_the_case():
+    for bad in (
+        {"subtype": "error_max_budget_usd", "is_error": True},
+        {"subtype": "error_during_execution", "is_error": True},
+        {"subtype": "success", "is_error": True},
+    ):
+        events = [_init(), {**_result("Not covered."), **bad}]
+        row = score.score_case(CASE[12], events)
+        assert row["passed"] is False, bad
+        assert "session error" in row["reason"]
 
 
 def test_answer_key_pass_and_fail():
-    read = _assistant(_tu("Read", file_path="/p/docs/reference/wxcc-platform.md"))
-    good = [_init(), read, _result("There is no Control Hub step; pick it in Virtual Agent V2.")]
+    read = _tu("Read", file_path="/p/docs/reference/wxcc-platform.md")
+    good = [_init(), *_turn(read), _result("There is no Control Hub step; pick it in Virtual Agent V2.")]
     bad = [
         _init(),
-        read,
+        *_turn(read),
         _result("Virtual Agent V2. Create a Contact Center AI Config in Control Hub."),
     ]
     assert score.score_case(CASE[14], good)["passed"] is True
@@ -211,9 +420,22 @@ def test_answer_key_pass_and_fail():
     assert row["passed"] is False
 
 
+def test_ask_route_checks_answer_key_against_the_question_too():
+    question = _tu(
+        "AskUserQuestion",
+        questions=[{"question": "Contact Center, Calling or Customer Assist queue?"}],
+    )
+    row = score.score_case(CASE[3], [_init(), *_turn(question), _result("Waiting for your pick.")])
+    assert row["route"] == "ask"
+    assert row["answer_ok"] is True
+    assert row["passed"] is True
+    vague = _tu("AskUserQuestion", questions=[{"question": "Which one?"}])
+    assert score.score_case(CASE[3], [_init(), *_turn(vague), _result("ok")])["passed"] is False
+
+
 def test_contaminated_init_fails():
-    use = _assistant(_tu("Skill", skill="query-live"))
-    clean = [_init(skills=["query-live"]), use, _result("x")]
+    use = _tu("Skill", skill="query-live")
+    clean = [_init(skills=["query-live"]), *_turn(use), _result("x")]
     assert score.score_case(CASE[2], clean)["passed"] is True
     for lists in (
         {"skills": ["superpowers:brainstorming"]},
@@ -221,7 +443,7 @@ def test_contaminated_init_fails():
         {"plugins": [{"name": "superpowers"}]},
         {"plugins": ["superpowers@marketplace"]},
     ):
-        row = score.score_case(CASE[2], [_init(**lists), use, _result("x")])
+        row = score.score_case(CASE[2], [_init(**lists), *_turn(use), _result("x")])
         assert row["contaminated"] is True, lists
         assert row["passed"] is False, lists
 
@@ -276,19 +498,33 @@ def _write_case(run_dir, case_id, events):
     path.write_text("".join(json.dumps(e) + "\n" for e in events))
 
 
+def _wxops_run():
+    return [_init(), *_turn(_tu("Agent", subagent_type="wxops")), _result("x")]
+
+
 def test_main_writes_check_md(tmp_path):
-    wxops = [_init(), _assistant(_tu("Agent", subagent_type="wxops")), _result("x")]
-    _write_case(tmp_path, 1, wxops)
-    _write_case(tmp_path, 2, wxops)
+    _write_case(tmp_path, 1, _wxops_run())
+    _write_case(tmp_path, 2, _wxops_run())
     assert score.main(tmp_path) == 1
-    assert (tmp_path / "check.md").read_text().splitlines()[0] == "fail: case 2"
+    check = (tmp_path / "check.md").read_text().splitlines()
+    assert check[0] == "fail: case 2"
+    assert check[1].startswith("case 2: route not accepted")
     results = (tmp_path / "walk-results.md").read_text()
     assert "| 1 |" in results and "| 2 |" in results
     assert "agent:wxops" in results
 
 
+def test_main_surfaces_a_block_that_did_not_fire(tmp_path):
+    unblocked = [_init(), *_turn(_tu("Agent", subagent_type="wxops"), reply="spawned"), _result("x")]
+    _write_case(tmp_path, 1, unblocked)
+    assert score.main(tmp_path) == 1
+    check = (tmp_path / "check.md").read_text()
+    assert "fail: case 1" in check and "block did not fire" in check
+    assert "block did not fire" in (tmp_path / "walk-results.md").read_text()
+
+
 def test_main_passes_when_every_case_passes(tmp_path):
-    _write_case(tmp_path, 1, [_init(), _assistant(_tu("Agent", subagent_type="wxops")), _result("x")])
+    _write_case(tmp_path, 1, _wxops_run())
     assert score.main(tmp_path) == 0
     assert (tmp_path / "check.md").read_text().splitlines()[0] == "pass"
 
@@ -296,3 +532,18 @@ def test_main_passes_when_every_case_passes(tmp_path):
 def test_main_with_no_case_files_fails(tmp_path):
     assert score.main(tmp_path) == 1
     assert (tmp_path / "check.md").read_text().startswith("fail")
+
+
+def test_main_scores_only_cases_listed_in_cases_run(tmp_path):
+    _write_case(tmp_path, 1, _wxops_run())
+    _write_case(tmp_path, 2, _wxops_run())  # stale file from an earlier run
+    (tmp_path / "cases-run.txt").write_text("1\n")
+    assert score.main(tmp_path) == 0
+    assert "| 2 |" not in (tmp_path / "walk-results.md").read_text()
+
+
+def test_main_fails_a_listed_case_with_no_output_file(tmp_path):
+    _write_case(tmp_path, 1, _wxops_run())
+    (tmp_path / "cases-run.txt").write_text("1\n12\n")
+    assert score.main(tmp_path) == 1
+    assert (tmp_path / "check.md").read_text().splitlines()[0] == "fail: case 12"
