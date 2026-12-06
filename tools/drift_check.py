@@ -6582,6 +6582,7 @@ def check_reference_doc_shape(
     list. They are reported so a gap is visible, never failed, because a gate
     that fails on a judgement call is a gate someone switches off.
     """
+    from tools import section_map  # noqa: PLC0415 — section_map imports this module
     root = REFERENCE_DIR if reference_dir is None else Path(reference_dir)
     failures, advisories = [], []
     for path in sorted(root.glob("*.md")):
@@ -6626,6 +6627,25 @@ def check_reference_doc_shape(
         if not any("table of contents" in h or h == "contents" for h in lower):
             advisories.append({"file": f"docs/reference/{path.name}",
                                "detail": f"no contents list ({len(h2)} sections)"})
+
+        # A doc this big is read by line range, not top to bottom: the generated
+        # map (tools/section_map.py) is how an agent finds the range. Advisory
+        # until the pilot docs show it pays off (2026-12-06 section-map spec).
+        size = len(raw.encode("utf-8"))
+        if size >= section_map.LARGE_DOC_BYTES:
+            if section_map.MAP_START not in body:
+                advisories.append({"file": f"docs/reference/{path.name}",
+                                   "detail": f"no section map ({size} bytes)"})
+            else:
+                try:
+                    current = section_map.is_current(raw)
+                except ValueError:  # a block with no closing marker is stale too
+                    current = False
+                if not current:
+                    advisories.append({
+                        "file": f"docs/reference/{path.name}",
+                        "detail": "section map stale; run "
+                                  "tools/section_map.py --write"})
     return failures, advisories
 
 

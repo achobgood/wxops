@@ -18,7 +18,7 @@ this suite cannot pass while the thing it protects is broken.
 
 import pytest
 
-from tools import drift_check
+from tools import drift_check, section_map
 
 
 # A minimal doc that satisfies every gated rule. Written as a string rather
@@ -194,6 +194,64 @@ def test_non_reference_files_are_exempt(docs, name):
     failures, advisories = docs(**{name.replace("-", "_"): "# Not a ref doc\n\n\n"})
     assert failures == []
     assert advisories == []
+
+
+# -------------------------------------------- advisory: section map on big docs
+
+def _large(text=CLEAN):
+    """CLEAN grown past the 32,768-byte threshold, still conforming."""
+    filler = "\n".join(f"Filler line number {i} of the probe doc."
+                       for i in range(900))
+    big = text.replace("Body.", filler)
+    assert len(big.encode()) >= section_map.LARGE_DOC_BYTES
+    return big
+
+
+def _map_advisories(advisories):
+    return [a["detail"] for a in advisories if "section map" in a["detail"]]
+
+
+def test_large_doc_without_map_advises(docs):
+    big = _large()
+    failures, advisories = docs(**{"probe.md": big})
+    assert failures == []
+    assert _map_advisories(advisories) == [
+        f"no section map ({len(big.encode())} bytes)"]
+
+
+def test_large_doc_with_current_map_silent(docs):
+    failures, advisories = docs(**{"probe.md": section_map.apply(_large())})
+    assert failures == []
+    assert _map_advisories(advisories) == []
+    # The generated `## Contents` also satisfies the "no contents list" advisory.
+    assert advisories == []
+
+
+def test_large_doc_with_stale_map_advises(docs):
+    mapped = section_map.apply(_large())
+    stale = mapped.replace("Intro line.\n", "Intro line.\n\nAdded.\n", 1)
+    failures, advisories = docs(**{"probe.md": stale})
+    assert failures == []
+    assert _map_advisories(advisories) == [
+        "section map stale; run tools/section_map.py --write"]
+
+
+def test_large_doc_with_unterminated_map_is_stale_not_a_crash(docs):
+    broken = section_map.apply(_large()).replace(section_map.MAP_END, "")
+    _, advisories = docs(**{"probe.md": broken})
+    assert _map_advisories(advisories) == [
+        "section map stale; run tools/section_map.py --write"]
+
+
+def test_small_doc_never_advised(docs):
+    assert len(CLEAN.encode()) < 2000
+    _, advisories = docs(**{"probe.md": CLEAN})
+    assert _map_advisories(advisories) == []
+
+
+def test_section_map_advisory_is_never_gated(docs):
+    failures, _ = docs(**{"probe.md": _large()})
+    assert failures == []
 
 
 # ---------------------------------------------------------------- live tree
