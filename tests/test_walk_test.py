@@ -13,7 +13,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from tools.walk_test import hook, score
+from tools.walk_test import hook, mcp_config, score
 
 CASES = json.loads((Path(score.__file__).parent / "cases.json").read_text())
 CASE = {c["id"]: c for c in CASES}
@@ -701,28 +701,95 @@ def test_superpowers_check_still_fires_alongside_mcp_check():
     assert "superpowers" in row["reason"] and "claude.ai Gamma" in row["reason"]
 
 
-def _write_playbook_mcp(run_dir, servers):
-    (run_dir / "playbook").mkdir()
-    (run_dir / "playbook" / ".mcp.json").write_text(json.dumps({"mcpServers": servers}))
+def _write_isolated_mcp(run_dir, servers):
+    (run_dir / "mcp-isolated.json").write_text(json.dumps({"mcpServers": servers}))
 
 
-def test_main_reads_the_playbook_mcp_json(tmp_path):
-    _write_playbook_mcp(tmp_path, {"wxcc-flow-builder": {}, "supabase": {}})
+def test_main_reads_mcp_isolated_json(tmp_path):
+    _write_isolated_mcp(tmp_path, {"wxcc-flow-builder": {}})
     _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}]))
     _write_case(tmp_path, 2, _clean_run(mcp_servers=[{"name": "claude.ai Notion"}]))
     assert score.main(tmp_path) == 1
     check = (tmp_path / "check.md").read_text()
     assert check.splitlines()[0] == "fail: case 2"
     assert "claude.ai Notion" in check
+    assert "wxcc-flow-builder" not in check
 
 
-def test_main_without_a_playbook_mcp_json_fails_closed(tmp_path):
+def test_main_does_not_accept_a_server_only_the_playbook_mcp_json_declares(tmp_path):
+    # supabase is in the playbook's .mcp.json but not enabled: mcp-isolated.json
+    # is the only source of truth, so a session that loaded it is contaminated.
+    (tmp_path / "playbook").mkdir()
+    (tmp_path / "playbook" / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"wxcc-flow-builder": {}, "supabase": {}}})
+    )
+    _write_isolated_mcp(tmp_path, {"wxcc-flow-builder": {}})
+    _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "supabase"}]))
+    assert score.main(tmp_path) == 1
+    assert "supabase" in (tmp_path / "check.md").read_text()
+
+
+def test_main_without_mcp_isolated_json_fails_closed(tmp_path):
     _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}]))
     assert score.main(tmp_path) == 1
     assert "wxcc-flow-builder" in (tmp_path / "check.md").read_text()
 
 
-def test_run_sh_pins_every_session_to_the_playbook_mcp_config():
+def test_run_sh_pins_every_session_to_the_isolated_mcp_config():
     text = (HOOK_PY.parent / "run.sh").read_text()
-    assert '--strict-mcp-config --mcp-config "$OUT/playbook/.mcp.json"' in text
+    assert '--strict-mcp-config --mcp-config "$OUT/mcp-isolated.json"' in text
+    assert "write_isolated" in text
     assert "refusing to run without MCP isolation" in text
+
+
+# ---- mcp_config: which servers a customer's session actually starts --------
+
+SERVERS = {"mcpServers": {"a": {"command": "x"}, "b": {"command": "y"}, "c": {"url": "z"}}}
+
+
+def test_isolated_servers_enabled_list_minus_disabled():
+    got = mcp_config.isolated_servers(
+        SERVERS, {"enabledMcpjsonServers": ["a"], "disabledMcpjsonServers": ["b"]}
+    )
+    assert list(got) == ["a"]
+    assert got["a"] == {"command": "x"}
+
+
+def test_isolated_servers_without_enabled_list_keeps_everything_not_disabled():
+    got = mcp_config.isolated_servers(SERVERS, {"disabledMcpjsonServers": ["b"]})
+    assert list(got) == ["a", "c"]
+
+
+def test_isolated_servers_disabled_wins_over_enabled():
+    got = mcp_config.isolated_servers(
+        SERVERS, {"enabledMcpjsonServers": ["a", "b"], "disabledMcpjsonServers": ["b"]}
+    )
+    assert list(got) == ["a"]
+
+
+def test_isolated_servers_no_settings_keys_keeps_all_and_bad_input_gives_none():
+    assert list(mcp_config.isolated_servers(SERVERS, {})) == ["a", "b", "c"]
+    assert mcp_config.isolated_servers({}, {}) == {}
+    assert mcp_config.isolated_servers({"mcpServers": []}, {}) == {}
+    # An enabled name with no matching server adds nothing.
+    assert mcp_config.isolated_servers(SERVERS, {"enabledMcpjsonServers": ["nope"]}) == {}
+
+
+def test_write_isolated_writes_mcpservers_json(tmp_path):
+    (tmp_path / ".claude").mkdir()
+    (tmp_path / ".mcp.json").write_text(json.dumps(SERVERS))
+    (tmp_path / ".claude" / "settings.json").write_text(
+        json.dumps({"enabledMcpjsonServers": ["a"], "disabledMcpjsonServers": ["b"]})
+    )
+    out = tmp_path / "mcp-isolated.json"
+    assert list(mcp_config.write_isolated(tmp_path, out)) == ["a"]
+    assert json.loads(out.read_text()) == {"mcpServers": {"a": {"command": "x"}}}
+
+
+def test_shipped_playbook_enables_only_the_flow_builder():
+    bundle = HOOK_PY.parents[2] / "src" / "wxcli" / "_playbook"
+    got = mcp_config.isolated_servers(
+        json.loads((bundle / ".mcp.json").read_text()),
+        json.loads((bundle / ".claude" / "settings.json").read_text()),
+    )
+    assert list(got) == ["wxcc-flow-builder"]

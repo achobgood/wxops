@@ -44,10 +44,23 @@ BUNDLE="$REPO/src/wxcli/_playbook"
 { cmp "$OUT/playbook/CLAUDE.md" "$BUNDLE/CLAUDE.md" && diff -rq "$OUT/playbook/docs" "$BUNDLE/docs"; } \
   || { echo "walk-test: the playbook does not match $BUNDLE (CLAUDE.md or docs differ); aborting" >&2; exit 1; }
 
-# Sessions must load only the playbook's own MCP servers, never the account's
-# claude.ai connectors; without this file --strict-mcp-config has nothing to pin to.
+# Sessions must load only the MCP servers a customer's session starts (the ones
+# the playbook's settings.json enables), never the account's claude.ai connectors.
+# mcp_config writes that filtered set to $OUT/mcp-isolated.json for --strict-mcp-config.
 [ -f "$OUT/playbook/.mcp.json" ] \
   || { echo "walk-test: $OUT/playbook/.mcp.json is missing after init; refusing to run without MCP isolation" >&2; exit 1; }
+"$PY" -I -c '
+import sys
+from pathlib import Path
+repo, out = sys.argv[1:3]
+sys.path.insert(0, repo)
+from tools.walk_test.mcp_config import write_isolated
+servers = write_isolated(Path(out) / "playbook", Path(out) / "mcp-isolated.json")
+print("mcp servers for the sessions: " + (", ".join(servers) or "(none)"))
+' "$REPO" "$OUT" \
+  || { echo "walk-test: could not build $OUT/mcp-isolated.json; refusing to run without MCP isolation" >&2; exit 1; }
+echo "mcp-isolated.json: $OUT/mcp-isolated.json"
+cat "$OUT/mcp-isolated.json"
 
 cd "$OUT/playbook" || exit 1
 [ "$(pwd -P)" = "$OUT/playbook" ] || { echo "walk-test: not in $OUT/playbook after cd; aborting" >&2; exit 1; }
@@ -80,7 +93,7 @@ for c in cases:
 printf '%s\n' "$LISTING" | cut -f1 > "$OUT/cases-run.txt"
 
 while IFS=$'\t' read -r ID REQUEST; do
-  CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --strict-mcp-config --mcp-config "$OUT/playbook/.mcp.json" --max-budget-usd 1)
+  CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --strict-mcp-config --mcp-config "$OUT/mcp-isolated.json" --max-budget-usd 1)
   if [ "$DRY" = 1 ]; then
     printf '%q ' "${CMD[@]}"
     printf '< /dev/null > %q\n' "$OUT/case-$ID.jsonl"

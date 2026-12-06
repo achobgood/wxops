@@ -122,9 +122,9 @@ def _is_contaminated(inits: list[dict]) -> bool:
 
 
 def _foreign_mcp_servers(inits: list[dict], declared) -> list[str]:
-    """MCP servers the session loaded that the playbook's .mcp.json does not declare.
+    """MCP servers the session loaded that the run's mcp-isolated.json does not declare.
 
-    `declared` is None when the caller has no .mcp.json to compare with (the
+    `declared` is None when the caller has no declared set to compare with (the
     check is then skipped); an empty set means every loaded server is foreign.
     """
     if declared is None:
@@ -201,7 +201,7 @@ def score_case(case: dict, events: list[dict], declared_mcp=None) -> dict:
     if _is_contaminated(inits):
         reasons.append("contaminated (superpowers)")
     if foreign:
-        reasons.append("contaminated (MCP server not in the playbook's .mcp.json: " + ", ".join(foreign) + ")")
+        reasons.append("contaminated (MCP server not in mcp-isolated.json: " + ", ".join(foreign) + ")")
     if not any(_accepts(route, t) for t in case["accept"]):
         reasons.append("route not accepted")
     if not answer_ok:
@@ -235,7 +235,7 @@ def _load_events(path: Path) -> list[dict]:
 
 
 def _declared_mcp(path: Path) -> set[str]:
-    """Server names under mcpServers in the playbook's .mcp.json.
+    """Server names under mcpServers in the run's mcp-isolated.json.
 
     A missing or unreadable file gives the empty set, so any MCP server a
     session loaded counts as foreign: the check fails closed.
@@ -257,7 +257,7 @@ def main(run_dir: Path) -> int:
         {int(x) for x in run_list.read_text().split() if x.isdigit()}
         if run_list.exists() else None
     )
-    declared = _declared_mcp(run_dir / "playbook" / ".mcp.json")
+    declared = _declared_mcp(run_dir / "mcp-isolated.json")
     rows = []
     for case in cases:
         path = run_dir / f"case-{case['id']}.jsonl"
