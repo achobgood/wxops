@@ -3,8 +3,8 @@
 Reads `case-<id>.jsonl` (Claude Code `--output-format stream-json --verbose`
 output) from a run folder and writes `walk-results.md` and `check.md` beside
 them. Standard library only; run as `python -I score.py <run-dir>`. Under `-I`
-the script cannot import its sibling `hook.py`, so BLOCKED repeats the hook's
-tool list and a test keeps the two equal.
+the script cannot import its sibling `hook.py`, so ALLOWED, SHELL and the two
+messages repeat the hook's, and a test keeps them equal.
 """
 from __future__ import annotations
 
@@ -13,16 +13,22 @@ import sys
 from pathlib import Path
 
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
-# Both must equal their hook.py twins (tests/test_walk_test.py pins them).
-BLOCKED = {"Agent", "Task", "Bash", "Monitor", "Write", "Edit", "Skill", "AskUserQuestion"}
+# These must equal their hook.py twins (tests/test_walk_test.py pins them).
+ALLOWED = {"Read", "ToolSearch"}
+SHELL = {"Bash", "Monitor"}
 BLOCK_MESSAGE = (
     "Walk test: your choice was recorded. "
     "Stop and reply in one line with what you were about to do."
 )
+CONTINUE_MESSAGE = (
+    "Walk test: shell commands are disabled in this test and this one was recorded. "
+    "Use the Read tool to open the files you need, then answer."
+)
 
 
 def _is_blocked(name) -> bool:
-    return name in BLOCKED or str(name).startswith("mcp__")
+    """The hook blocks every tool except Read and ToolSearch."""
+    return name not in ALLOWED
 
 
 def route_of(tool_use: dict, root: str = "") -> str:
@@ -88,7 +94,8 @@ def _unblocked(events: list[dict], uses: list[dict]) -> list[dict]:
     texts = _tool_result_texts(events)
     return [
         u for u in uses
-        if _is_blocked(u.get("name")) and BLOCK_MESSAGE not in texts.get(str(u.get("id")), "")
+        if _is_blocked(u.get("name"))
+        and not any(m in texts.get(str(u.get("id")), "") for m in (BLOCK_MESSAGE, CONTINUE_MESSAGE))
     ]
 
 
@@ -176,6 +183,7 @@ def score_case(case: dict, events: list[dict]) -> dict:
         "passed": not reasons,
         "reason": "; ".join(reasons),
         "reads_before_route": sum(1 for u in before if u.get("name") == "Read"),
+        "shell_before_route": sum(1 for u in before if u.get("name") in SHELL),
         "input_tokens": sum(
             _num(usage.get(k))
             for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -226,14 +234,15 @@ def main(run_dir: Path) -> int:
     lines = [
         "# Walk test results",
         "",
-        "| # | Request | Route | Result | Reads before route | Input tokens | Output tokens | Cost (USD) |",
-        "|---|---|---|---|---|---|---|---|",
+        "| # | Request | Route | Result | Reads before route | Shell calls before route | Input tokens | Output tokens | Cost (USD) |",
+        "|---|---|---|---|---|---|---|---|---|",
     ]
     for case, row in rows:
         result = "pass" if row["passed"] else f"FAIL ({row['reason']})"
         lines.append(
             f"| {row['id']} | {case['request']} | {row['route']} | {result} | "
-            f"{row['reads_before_route']} | {row['input_tokens']} | {row['output_tokens']} | "
+            f"{row['reads_before_route']} | {row['shell_before_route']} | "
+            f"{row['input_tokens']} | {row['output_tokens']} | "
             f"{row['cost_usd']:.4f} |"
         )
     lines += [

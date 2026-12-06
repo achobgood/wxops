@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import itertools
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -44,21 +45,60 @@ def test_hook_appends_not_overwrites(tmp_path):
     assert len(log.read_text().splitlines()) == 2
 
 
-def test_matcher_covers_task_and_agent():
-    pattern = f"(?:{hook.MATCHER})"
-    for name in ("Agent", "Task", "Bash", "Skill", "AskUserQuestion", "Monitor"):
-        assert re.fullmatch(pattern, name), name
-    assert not re.fullmatch(pattern, "Read")
+ALLOWED = ("Read", "ToolSearch")
+BLOCKED_NAMES = (
+    "Workflow", "CronCreate", "CronDelete", "RemoteTrigger", "SendMessage",
+    "ScheduleWakeup", "EnterWorktree", "Agent", "Task", "Skill", "AskUserQuestion",
+    "Bash", "Monitor", "Write", "Edit", "NotebookEdit", "WebSearch", "WebFetch",
+    "TaskStop", "mcp__x__y", "mcp__wxcc-flow-builder__create_flow",
+    "SomeToolAddedNextYear",
+)
 
 
-def test_matcher_covers_mcp_tools_but_stays_exact():
-    pattern = f"(?:{hook.MATCHER})"
-    assert re.fullmatch(pattern, "mcp__wxcc-flow-builder__create_flow")
-    assert re.fullmatch(pattern, "mcp__anything__at_all")
-    # Claude Code reads this matcher as an unanchored regex, so it must be
-    # anchored: a partial-name match would block tools the scorer never counts.
-    for name in ("TaskCreate", "BashOutput", "Read", "WebFetch"):
+def test_matcher_is_an_allowlist_of_read_and_toolsearch_only():
+    # Claude Code evaluates a matcher containing regex characters as an
+    # unanchored JavaScript regex; Python's re.search gives the same answer for
+    # this pattern (an anchor and a negative lookahead).
+    for name in ALLOWED:
         assert not re.search(hook.MATCHER, name), name
+    for name in BLOCKED_NAMES:
+        assert re.search(hook.MATCHER, name), name
+    # Names that merely contain an allowed name are not allowed.
+    for name in ("ReadMcpResourceTool", "Reader", "ToolSearchX", "read"):
+        assert re.search(hook.MATCHER, name), name
+
+
+def _run_hook_for(tool):
+    proc = subprocess.run(
+        [sys.executable, "-I", str(HOOK_PY)],
+        input=json.dumps({"tool_name": tool, "tool_input": {}}).encode(),
+        capture_output=True,
+        env={"WALK_LOG": os.devnull},
+    )
+    return proc.returncode, proc.stderr.decode()
+
+
+def test_shell_tools_get_the_continue_message_and_everything_else_stops():
+    for tool in ("Bash", "Monitor"):
+        code, err = _run_hook_for(tool)
+        assert code == 2
+        assert hook.CONTINUE_MESSAGE in err and hook.BLOCK_MESSAGE not in err, tool
+    for tool in ("Agent", "Task", "Workflow", "Skill", "mcp__x__y", "CronCreate"):
+        code, err = _run_hook_for(tool)
+        assert code == 2
+        assert hook.BLOCK_MESSAGE in err and hook.CONTINUE_MESSAGE not in err, tool
+
+
+def test_continue_message_points_the_agent_at_read():
+    assert "Read tool" in hook.CONTINUE_MESSAGE
+    assert hook.CONTINUE_MESSAGE != hook.BLOCK_MESSAGE
+    result = hook.main('{"tool_name":"Bash","tool_input":{}}', Path(os.devnull))
+    assert result == (2, hook.CONTINUE_MESSAGE)
+
+
+def test_unparseable_input_gets_the_stop_message_never_continue(tmp_path):
+    assert hook.main("not json", tmp_path / "l.jsonl") == (2, hook.BLOCK_MESSAGE)
+    assert hook.main("[1]", tmp_path / "l.jsonl") == (2, hook.BLOCK_MESSAGE)
 
 
 def test_hook_bad_json_still_blocks(tmp_path):
@@ -109,7 +149,7 @@ def test_hook_process_empty_stdin_still_exits_2(tmp_path):
 def test_hook_process_log_in_missing_directory_still_exits_2(tmp_path):
     proc = _run_hook_process('{"tool_name":"Bash","tool_input":{}}', tmp_path / "nope" / "log.jsonl")
     assert proc.returncode == 2
-    assert hook.BLOCK_MESSAGE in proc.stderr.decode()
+    assert hook.CONTINUE_MESSAGE in proc.stderr.decode()
 
 
 def test_hook_process_unwritable_log_still_exits_2(tmp_path):
@@ -189,7 +229,9 @@ def _turn(*uses, reply=None):
     results = []
     for use in uses:
         blocked = score._is_blocked(use["name"])
-        text = reply if reply is not None else (hook.BLOCK_MESSAGE if blocked else "file text")
+        text = reply if reply is not None else (
+            hook.message_for(use["name"]) if blocked else "file text"
+        )
         results.append({"type": "tool_result", "tool_use_id": use["id"], "content": text,
                         "is_error": blocked})
     return [
@@ -243,11 +285,13 @@ def test_route_read_is_relative_to_run_folder():
 
 
 def test_scorer_constants_match_the_hook():
-    assert score.BLOCKED == set(hook.BLOCKED_TOOLS)
+    assert score.ALLOWED == set(hook.ALLOWED_TOOLS)
+    assert score.SHELL == set(hook.SHELL_TOOLS)
     assert score.BLOCK_MESSAGE == hook.BLOCK_MESSAGE
-    assert set(hook.MATCHER.removeprefix("^(?:").removesuffix(")$").split("|")) == (
-        set(hook.BLOCKED_TOOLS) | {"mcp__.*"}
-    )
+    assert score.CONTINUE_MESSAGE == hook.CONTINUE_MESSAGE
+    # The scorer's notion of "blocked" and the matcher agree on every name.
+    for name in ALLOWED + BLOCKED_NAMES + ("ReadMcpResourceTool", "Grep"):
+        assert score._is_blocked(name) == bool(re.search(hook.MATCHER, name)), name
 
 
 # ---- scorer: score_case ---------------------------------------------------
@@ -350,6 +394,52 @@ def test_directory_read_token_matches_any_file_below_it():
         _result("I don't have that documented in the reference docs."),
     ]
     assert score.score_case(CASE[15], events)["passed"] is True
+
+
+def test_bash_route_is_tool_bash_and_continue_message_counts_as_blocked():
+    events = [_init(), *_turn(_tu("Bash", command="grep -ri queue docs")), _result("x")]
+    row = score.score_case(CASE[1], events)
+    assert row["route"] == "tool:Bash"
+    assert row["passed"] is False
+    assert "route not accepted" in row["reason"]
+    assert "block did not fire" not in row["reason"]
+
+
+def test_either_hook_message_satisfies_the_block_check():
+    for use in (_tu("Bash", command="ls"), _tu("Agent", subagent_type="wxops")):
+        for message in (hook.BLOCK_MESSAGE, hook.CONTINUE_MESSAGE):
+            events = [_init(), *_turn(use, reply=message), _result("x")]
+            assert "block did not fire" not in score.score_case(CASE[1], events)["reason"]
+
+
+def test_shell_before_read_route_is_counted_and_case_can_still_pass():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Bash", command="grep -ri 86400 docs")),
+        *_turn(_tu("ToolSearch", query="x")),
+        *_turn(_tu("Read", file_path="/p/docs/reference/flow-designer-essentials.md")),
+        _result("86,400 fd-essentials-v2"),
+    ]
+    row = score.score_case(CASE[13], events)
+    assert row["route"] == "read:docs/reference/flow-designer-essentials.md"
+    assert row["shell_before_route"] == 1
+    assert row["reads_before_route"] == 0
+    assert row["passed"] is True
+
+
+def test_monitor_counts_as_shell_and_toolsearch_is_never_a_route():
+    events = [
+        _init(),
+        *_turn(_tu("ToolSearch", query="x")),
+        *_turn(_tu("Monitor", command="tail -f x")),
+        *_turn(_tu("Agent", subagent_type="wxops")),
+        _result("x"),
+    ]
+    row = score.score_case(CASE[1], events)
+    assert row["route"] == "tool:Monitor"
+    assert row["shell_before_route"] == 0
+    only_search = [_init(), *_turn(_tu("ToolSearch", query="x")), _result("Not covered.")]
+    assert score.score_case(CASE[12], only_search)["route"] == "text"
 
 
 def test_text_only_route():
@@ -512,6 +602,7 @@ def test_main_writes_check_md(tmp_path):
     results = (tmp_path / "walk-results.md").read_text()
     assert "| 1 |" in results and "| 2 |" in results
     assert "agent:wxops" in results
+    assert "Shell calls before route" in results
 
 
 def test_main_surfaces_a_block_that_did_not_fire(tmp_path):
