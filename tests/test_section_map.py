@@ -335,3 +335,47 @@ def test_a_hand_edited_block_is_stale():
     edited = out.replace("| Lines | Section |", "| Lines | Sections |")
     assert not section_map.is_current(edited)
     assert section_map.apply(edited) == out
+
+
+# ------------------------------------- a hand-written TOC takes only its list
+
+NOTE = ("> **Note:** Agent summaries (`cc-agent-summaries`) are documented in "
+        "[other.md](other.md) alongside the related summary features.")
+
+
+def test_prose_after_a_hand_toc_survives():
+    """The cc-core regression: the Note under the TOC list was deleted."""
+    text = SMALL.replace(
+        "## Sources",
+        "## Table of Contents\n\n- [A](#a)\n- [B](#b)\n\n" + NOTE + "\n\n## Sources")
+    out = section_map.apply(text)
+    assert NOTE in out
+    assert out.count("## Contents") == 1 and "Table of Contents" not in out
+    assert "- [A](#a)" not in out
+    assert out.index(section_map.MAP_END) < out.index(NOTE) < out.index("## Sources")
+    assert section_map.apply(out) == out
+
+
+def test_hand_toc_with_nested_items_is_replaced_whole():
+    toc = ("## Table of Contents\n\n1. [A](#a)\n   - [A1](#a1)\n   - [A2](#a2)\n"
+           "\n2. [B](#b)\n   continued line\n\n")
+    out = section_map.apply(SMALL.replace("## Sources", toc + "## Sources"))
+    for gone in ("[A1]", "[A2]", "[B](#b)", "continued line", "1. [A]"):
+        assert gone not in out
+    assert out.count("## Contents") == 1
+
+
+def test_hand_toc_followed_by_a_paragraph_keeps_it():
+    text = SMALL.replace(
+        "## Sources", "## Contents\nFollowing paragraph.\n\n## Sources")
+    out = section_map.apply(text)
+    assert "Following paragraph." in out
+    assert out.count("## Contents") == 1
+
+
+def test_hand_toc_stops_before_table_and_fence():
+    for after in ("| a | b |\n|---|---|\n| 1 | 2 |", "```bash\nls\n```"):
+        text = SMALL.replace(
+            "## Sources", "## Contents\n\n- x\n\n" + after + "\n\n## Sources")
+        out = section_map.apply(text)
+        assert after in out and "- x" not in out

@@ -6568,6 +6568,10 @@ def check_reference_doc_shape(
       * every in-document `](#anchor)` lands on a heading in the same file
       * the file ends with exactly one newline
       * a `## See Also` section exists
+      * a doc that carries a generated section map (`<!-- section-map:`) has a
+        CURRENT one: the map's line numbers are absolute, so an edit above a
+        section makes it point at the wrong lines (refresh with
+        `tools/section_map.py --write`)
 
     The anchor rule is the one with teeth. It is the only check in this gate
     that reads a doc as a DOCUMENT rather than as a carrier of wxcli commands,
@@ -6579,8 +6583,9 @@ def check_reference_doc_shape(
 
     ADVISORY are conventions with real exceptions on disk — a doc may
     legitimately have no gotchas to record, and a short one needs no contents
-    list. They are reported so a gap is visible, never failed, because a gate
-    that fails on a judgement call is a gate someone switches off.
+    list. A doc of 32,768 bytes or more with no section map at all is also
+    ADVISORY. They are reported so a gap is visible, never failed, because a
+    gate that fails on a judgement call is a gate someone switches off.
     """
     from tools import section_map  # noqa: PLC0415 — section_map imports this module
     root = REFERENCE_DIR if reference_dir is None else Path(reference_dir)
@@ -6629,23 +6634,27 @@ def check_reference_doc_shape(
                                "detail": f"no contents list ({len(h2)} sections)"})
 
         # A doc this big is read by line range, not top to bottom: the generated
-        # map (tools/section_map.py) is how an agent finds the range. Advisory
-        # until the pilot docs show it pays off (2026-12-06 section-map spec).
-        size = len(raw.encode("utf-8"))
-        if size >= section_map.LARGE_DOC_BYTES:
-            if section_map.MAP_START not in body:
-                advisories.append({"file": f"docs/reference/{path.name}",
-                                   "detail": f"no section map ({size} bytes)"})
-            else:
-                try:
-                    current = section_map.is_current(raw)
-                except ValueError:  # a block with no closing marker is stale too
-                    current = False
-                if not current:
-                    advisories.append({
-                        "file": f"docs/reference/{path.name}",
-                        "detail": "section map stale; run "
-                                  "tools/section_map.py --write"})
+        # map (tools/section_map.py) is how an agent finds the range. A map that
+        # exists but is stale is GATED: its numbers are absolute, so any edit
+        # above a section sends an agent to the wrong lines, and the map ships.
+        # A big doc with no map stays advisory (maps are piloted on three docs).
+        marker = next((n for n, ln in enumerate(body.split("\n"), 1)
+                       if ln.startswith(section_map.MAP_START)), None)
+        if marker is not None:
+            try:
+                current = section_map.is_current(raw)
+            except ValueError:  # a block with no closing marker is stale too
+                current = False
+            if not current:
+                failures.append({
+                    "file": f"docs/reference/{path.name}", "line": marker,
+                    "kind": "stale section map",
+                    "detail": "line ranges no longer match the headings; run "
+                              f"tools/section_map.py --write {path.name}"})
+        elif len(raw.encode("utf-8")) >= section_map.LARGE_DOC_BYTES:
+            advisories.append({"file": f"docs/reference/{path.name}",
+                               "detail": f"no section map "
+                                         f"({len(raw.encode('utf-8'))} bytes)"})
     return failures, advisories
 
 

@@ -1,9 +1,11 @@
 """Generated `## Contents` section map for big reference docs.
 
 A reference doc over 32 KB is thousands of tokens. An agent that needs one
-section should read the map (first ~40 lines), then `Read` with `offset`/`limit`
-straight to that line range, not read the doc in 150-line chunks. This script
-writes that map and keeps it true:
+section should read the map at the top of the doc, then `Read` with
+`offset`/`limit` straight to that line range, not read the doc in 150-line
+chunks. The map is one row per `##` plus `###` rows under sections over 150
+lines, so it runs from a few dozen rows to about 110 (the flowir map). This
+script writes that map and keeps it true:
 
     python tools/section_map.py --write FILE...    # insert or refresh
     python tools/section_map.py --check FILE...    # exit 1 if any is missing/stale
@@ -74,8 +76,9 @@ def _find_region(lines: list[str]):
     """`(start, end)` of what the block replaces, or None for a doc with no `##`.
 
     A generated block (`## Contents` through its end marker), else a hand-written
-    `## Contents` / `## Table of Contents` section (through the line before the
-    next `## `), else an empty region before the first `## `.
+    `## Contents` / `## Table of Contents` heading plus its contiguous list (see
+    `_toc_list_end`; prose, quotes and tables after it stay), else an empty
+    region before the first `## `.
     """
     stripped = _stripped(lines)
     marker = next((i for i, ln in enumerate(stripped)
@@ -94,10 +97,31 @@ def _find_region(lines: list[str]):
           if (m := drift_check._HEADING.match(ln)) and len(m.group(1)) == 2]
     if not h2:
         return None
-    for n, (i, title) in enumerate(h2):
+    for i, title in h2:
         if title in _TOC_TITLES:
-            return i, (h2[n + 1][0] if n + 1 < len(h2) else len(lines))
+            return i, _toc_list_end(lines, i)
     return h2[0][0], h2[0][0]
+
+
+_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+
+
+def _toc_list_end(lines: list[str], heading: int) -> int:
+    """Index just past a hand-written TOC's list: the heading's following list
+    items, their indented continuation lines, and blank lines between items.
+    It ends at the first line that is none of those (prose, a quote, a table, a
+    fence, another heading), so that line and everything after it is kept."""
+    end, in_list = heading + 1, False
+    for i in range(heading + 1, len(lines)):
+        line = lines[i]
+        if not line.strip():
+            continue  # a blank line only counts if another list line follows
+        if _LIST_ITEM.match(line):
+            in_list = True
+        elif not (in_list and line[0] in " \t"):
+            break
+        end = i + 1
+    return end
 
 
 def _compose(head: list[str], block: list[str], tail: list[str]) -> list[str]:

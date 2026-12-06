@@ -227,31 +227,49 @@ def test_large_doc_with_current_map_silent(docs):
     assert advisories == []
 
 
-def test_large_doc_with_stale_map_advises(docs):
+def _marker_line(text):
+    return next(n for n, ln in enumerate(text.split("\n"), 1)
+                if ln.startswith(section_map.MAP_START))
+
+
+def test_large_doc_with_stale_map_fails(docs):
+    """A map that exists but is stale is GATED: its numbers are absolute and
+    it ships, so an edit above a section must not pass quietly."""
     mapped = section_map.apply(_large())
     stale = mapped.replace("Intro line.\n", "Intro line.\n\nAdded.\n", 1)
     failures, advisories = docs(**{"probe.md": stale})
-    assert failures == []
-    assert _map_advisories(advisories) == [
-        "section map stale; run tools/section_map.py --write"]
+    assert [f["kind"] for f in failures] == ["stale section map"]
+    assert failures[0]["file"] == "docs/reference/probe.md"
+    assert failures[0]["line"] == _marker_line(stale)
+    assert "tools/section_map.py --write" in failures[0]["detail"]
+    assert _map_advisories(advisories) == []
 
 
-def test_large_doc_with_unterminated_map_is_stale_not_a_crash(docs):
+def test_stale_map_fails_on_a_small_doc_too(docs):
+    """The rule keys on the map being present, not on the doc's size."""
+    stale = section_map.apply(CLEAN).replace(
+        "Intro line.\n", "Intro line.\n\nAdded.\n", 1)
+    failures, _ = docs(**{"probe.md": stale})
+    assert [f["kind"] for f in failures] == ["stale section map"]
+
+
+def test_large_doc_with_unterminated_map_fails_not_crashes(docs):
     broken = section_map.apply(_large()).replace(section_map.MAP_END, "")
-    _, advisories = docs(**{"probe.md": broken})
-    assert _map_advisories(advisories) == [
-        "section map stale; run tools/section_map.py --write"]
+    failures, _ = docs(**{"probe.md": broken})
+    assert [f["kind"] for f in failures] == ["stale section map"]
 
 
 def test_small_doc_never_advised(docs):
     assert len(CLEAN.encode()) < 2000
-    _, advisories = docs(**{"probe.md": CLEAN})
+    failures, advisories = docs(**{"probe.md": CLEAN})
+    assert failures == []
     assert _map_advisories(advisories) == []
 
 
-def test_section_map_advisory_is_never_gated(docs):
-    failures, _ = docs(**{"probe.md": _large()})
+def test_missing_map_stays_advisory_never_gated(docs):
+    failures, advisories = docs(**{"probe.md": _large()})
     assert failures == []
+    assert len(_map_advisories(advisories)) == 1
 
 
 # ---------------------------------------------------------------- live tree

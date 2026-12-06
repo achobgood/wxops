@@ -21,50 +21,52 @@ is auto-injected from saved config. Set the region with `wxcli set-cc-region <re
 | Lines | Section |
 |---|---|
 | 10–16 | [Sources](#sources) |
-| 69–136 | [1. Dial Plans (cc-dial-plan)](#1-dial-plans-cc-dial-plan) |
-| 137–219 | [2. Dial Numbers (cc-dial-number)](#2-dial-numbers-cc-dial-number) |
-| 220–300 | [3. Outdial ANI (cc-outdial-ani)](#3-outdial-ani-cc-outdial-ani) |
-| 301–364 | [4. Contact Numbers (cc-contact-number)](#4-contact-numbers-cc-contact-number) |
-| 365–421 | [5. Callbacks (cc-callbacks)](#5-callbacks-cc-callbacks) |
-| 422–462 | [6. Estimated Wait Time (cc-ewt)](#6-estimated-wait-time-cc-ewt) |
-| 463–527 | [7. Overrides (cc-overrides)](#7-overrides-cc-overrides) |
-| 528–604 | [8. Campaigns (cc-campaign)](#8-campaigns-cc-campaign) |
-| 605–690 | [9. Contact Lists & DNC (cc-contact-list, cc-dnc)](#9-contact-lists--dnc-cc-contact-list-cc-dnc) |
-| 691–726 | [10. Captures (cc-captures)](#10-captures-cc-captures) |
-| 727–1083 | [11. Flows (cc-flow)](#11-flows-cc-flow) |
-| 735–808 | ↳ [Commands](#commands-9) |
-| 809–822 | ↳ [Key Parameters](#key-parameters-10) |
-| 823–852 | ↳ [CLI Examples](#cli-examples-10) |
-| 853–870 | ↳ [Raw HTTP](#raw-http-10) |
-| 871–1036 | ↳ [Building a flow from scratch](#building-a-flow-from-scratch) |
-| 1037–1083 | ↳ [Flow Store groups (added 2026-10-19)](#flow-store-groups-added-2026-10-19) |
-| 1084–1140 | [12. Audio Files (cc-audio-files)](#12-audio-files-cc-audio-files) |
-| 1141–1213 | [13. Data Sources (cc-data-sources)](#13-data-sources-cc-data-sources) |
-| 1214–1281 | [14. Resource Collections (cc-resource-collection)](#14-resource-collections-cc-resource-collection) |
-| 1282–1378 | [15. Channels (channel)](#15-channels-channel) |
-| 1379–1479 | [16. Assets (asset)](#16-assets-asset) |
-| 1480–1690 | [17. Consolidated Endpoint Reference](#17-consolidated-endpoint-reference) |
-| 1484–1496 | ↳ [Dial Plans (8)](#dial-plans-8) |
-| 1497–1513 | ↳ [Dial Numbers (12)](#dial-numbers-12) |
-| 1514–1533 | ↳ [Outdial ANI (16)](#outdial-ani-16) |
-| 1534–1546 | ↳ [Contact Numbers (8)](#contact-numbers-8) |
-| 1547–1556 | ↳ [Callbacks (5)](#callbacks-5) |
-| 1557–1562 | ↳ [Estimated Wait Time (1)](#estimated-wait-time-1) |
-| 1563–1575 | ↳ [Overrides (9)](#overrides-9) |
-| 1576–1583 | ↳ [Campaigns (3)](#campaigns-3) |
-| 1584–1593 | ↳ [Contact Lists (5)](#contact-lists-5) |
-| 1594–1601 | ↳ [DNC (3)](#dnc-3) |
-| 1602–1607 | ↳ [Captures (1)](#captures-1) |
-| 1608–1627 | ↳ [Flows (15)](#flows-15) |
-| 1628–1636 | ↳ [Audio Files (4)](#audio-files-4) |
-| 1637–1648 | ↳ [Data Sources (7)](#data-sources-7) |
-| 1649–1661 | ↳ [Resource Collections (8)](#resource-collections-8) |
-| 1662–1675 | ↳ [Channels (6)](#channels-6) |
-| 1676–1690 | ↳ [Assets (8)](#assets-8) |
-| 1691–1755 | [18. Gotchas](#18-gotchas) |
-| 1756–1763 | [19. See Also](#19-see-also) |
+| 71–138 | [1. Dial Plans (cc-dial-plan)](#1-dial-plans-cc-dial-plan) |
+| 139–221 | [2. Dial Numbers (cc-dial-number)](#2-dial-numbers-cc-dial-number) |
+| 222–302 | [3. Outdial ANI (cc-outdial-ani)](#3-outdial-ani-cc-outdial-ani) |
+| 303–366 | [4. Contact Numbers (cc-contact-number)](#4-contact-numbers-cc-contact-number) |
+| 367–423 | [5. Callbacks (cc-callbacks)](#5-callbacks-cc-callbacks) |
+| 424–464 | [6. Estimated Wait Time (cc-ewt)](#6-estimated-wait-time-cc-ewt) |
+| 465–529 | [7. Overrides (cc-overrides)](#7-overrides-cc-overrides) |
+| 530–606 | [8. Campaigns (cc-campaign)](#8-campaigns-cc-campaign) |
+| 607–692 | [9. Contact Lists & DNC (cc-contact-list, cc-dnc)](#9-contact-lists--dnc-cc-contact-list-cc-dnc) |
+| 693–728 | [10. Captures (cc-captures)](#10-captures-cc-captures) |
+| 729–1085 | [11. Flows (cc-flow)](#11-flows-cc-flow) |
+| 737–810 | ↳ [Commands](#commands-9) |
+| 811–824 | ↳ [Key Parameters](#key-parameters-10) |
+| 825–854 | ↳ [CLI Examples](#cli-examples-10) |
+| 855–872 | ↳ [Raw HTTP](#raw-http-10) |
+| 873–1038 | ↳ [Building a flow from scratch](#building-a-flow-from-scratch) |
+| 1039–1085 | ↳ [Flow Store groups (added 2026-10-19)](#flow-store-groups-added-2026-10-19) |
+| 1086–1142 | [12. Audio Files (cc-audio-files)](#12-audio-files-cc-audio-files) |
+| 1143–1215 | [13. Data Sources (cc-data-sources)](#13-data-sources-cc-data-sources) |
+| 1216–1283 | [14. Resource Collections (cc-resource-collection)](#14-resource-collections-cc-resource-collection) |
+| 1284–1380 | [15. Channels (channel)](#15-channels-channel) |
+| 1381–1481 | [16. Assets (asset)](#16-assets-asset) |
+| 1482–1692 | [17. Consolidated Endpoint Reference](#17-consolidated-endpoint-reference) |
+| 1486–1498 | ↳ [Dial Plans (8)](#dial-plans-8) |
+| 1499–1515 | ↳ [Dial Numbers (12)](#dial-numbers-12) |
+| 1516–1535 | ↳ [Outdial ANI (16)](#outdial-ani-16) |
+| 1536–1548 | ↳ [Contact Numbers (8)](#contact-numbers-8) |
+| 1549–1558 | ↳ [Callbacks (5)](#callbacks-5) |
+| 1559–1564 | ↳ [Estimated Wait Time (1)](#estimated-wait-time-1) |
+| 1565–1577 | ↳ [Overrides (9)](#overrides-9) |
+| 1578–1585 | ↳ [Campaigns (3)](#campaigns-3) |
+| 1586–1595 | ↳ [Contact Lists (5)](#contact-lists-5) |
+| 1596–1603 | ↳ [DNC (3)](#dnc-3) |
+| 1604–1609 | ↳ [Captures (1)](#captures-1) |
+| 1610–1629 | ↳ [Flows (15)](#flows-15) |
+| 1630–1638 | ↳ [Audio Files (4)](#audio-files-4) |
+| 1639–1650 | ↳ [Data Sources (7)](#data-sources-7) |
+| 1651–1663 | ↳ [Resource Collections (8)](#resource-collections-8) |
+| 1664–1677 | ↳ [Channels (6)](#channels-6) |
+| 1678–1692 | ↳ [Assets (8)](#assets-8) |
+| 1693–1757 | [18. Gotchas](#18-gotchas) |
+| 1758–1765 | [19. See Also](#19-see-also) |
 
 <!-- /section-map -->
+
+---
 
 ## 1. Dial Plans (cc-dial-plan)
 
