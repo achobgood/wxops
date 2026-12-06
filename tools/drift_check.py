@@ -6513,29 +6513,48 @@ def strip_fences(text: str) -> str:
     return "\n".join(out)
 
 
-def heading_slugs(body: str) -> set[str]:
-    """Every anchor GitHub would mint for this document's headings.
-
-    Mirrors GitHub's slugger: strip inline code and link syntax, drop emphasis
-    and punctuation, lowercase, spaces to hyphens. Repeated heading text gets
-    the `-1`, `-2` … suffixes GitHub appends, so both forms are accepted.
-    """
-    slugs, seen = set(), {}
-    for line in body.split("\n"):
+def _heading_walk(body: str) -> list[tuple[int, int, str, str, str]]:
+    """`(line_no, level, display_text, base, slug)` per heading; see heading_entries."""
+    entries, seen = [], {}
+    for line_no, line in enumerate(body.split("\n"), 1):
         m = _HEADING.match(line)
         if not m:
             continue
-        text = m.group(2)
-        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)   # [label](url) -> label
+        display = m.group(2).strip()
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2))   # [label](url) -> label
         text = text.replace("`", "")
         text = re.sub(r"[*_~]", "", text)
         text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
         base = re.sub(r"\s", "-", text.strip().lower())
         n = seen.get(base, 0)
         seen[base] = n + 1
-        slugs.add(base if n == 0 else f"{base}-{n}")
-        slugs.add(base)
-    return slugs
+        entries.append((line_no, len(m.group(1)), display, base,
+                        base if n == 0 else f"{base}-{n}"))
+    return entries
+
+
+def heading_entries(body: str) -> list[tuple[int, int, str, str]]:
+    """Every heading as `(line_no, level, display_text, slug)`, in document order.
+
+    `body` is already `strip_fences`-ed, so line numbers are true to the file.
+    The slug mirrors GitHub's slugger: strip inline code and link syntax, drop
+    emphasis and punctuation, lowercase, spaces to hyphens. Repeated heading
+    text gets the `-1`, `-2` … suffix GitHub appends, so the slug here is the
+    one a link must use. `display_text` is the heading as written (trailing
+    `#`s removed). tools/section_map.py builds its links from this.
+    """
+    return [(ln, lvl, text, slug) for ln, lvl, text, _base, slug
+            in _heading_walk(body)]
+
+
+def heading_slugs(body: str) -> set[str]:
+    """Every anchor GitHub would mint for this document's headings.
+
+    A repeated heading accepts both the suffixed slug and the unsuffixed base,
+    so a link written either way passes.
+    """
+    return {s for _ln, _lvl, _text, base, slug in _heading_walk(body)
+            for s in (slug, base)}
 
 
 def check_reference_doc_shape(

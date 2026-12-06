@@ -85,6 +85,8 @@ tests/*
 !tests/test_drift_check_inert.py
 !tests/test_drift_check_paging.py
 !tests/test_drift_check_doc_shape.py
+# Guards the generated Contents section map (tools/section_map.py) that the doc-shape gate checks.
+!tests/test_section_map.py
 !tests/test_drift_check_name_lock.py
 !tests/test_drift_check_static_helpers.py
 !tests/test_drift_check_window_flags.py
