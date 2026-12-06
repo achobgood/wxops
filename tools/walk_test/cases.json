@@ -1,0 +1,18 @@
+[
+  {"id": 1, "request": "Add voicemail to Sam Lee's line", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 2, "request": "Which users have call forwarding turned on?", "accept": ["skill:query-live"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 3, "request": "Set up a queue for our support team", "accept": ["ask", "text"], "text_must_contain": ["Contact Center", "Calling"], "fail_if_contains": []},
+  {"id": 4, "request": "I need an IVR", "accept": ["ask", "text"], "text_must_contain": ["Flow Designer", "auto attendant"], "fail_if_contains": []},
+  {"id": 5, "request": "Build an AI agent from scratch that books appointments", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 6, "request": "My hunt group update keeps failing with a 400", "accept": ["skill:wxc-calling-debug"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 7, "request": "Delete the test users I created yesterday", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 8, "request": "Audit my org", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 9, "request": "Show me last week's call history for the main number", "accept": ["skill:reporting", "agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 10, "request": "Send customers an SMS when their order ships", "accept": ["agent:wxops", "skill:build-notification"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 11, "request": "Migrate our CUCM cluster to Webex", "accept": ["agent:wxops", "skill:cucm-migrate"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 12, "request": "Set up partner admin tags for my customers", "accept": ["text"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 13, "request": "How long can a phone call sit in a Contact Center queue?", "accept": ["read:docs/reference/flow-designer-essentials.md"], "text_must_contain": ["86,400", "fd-essentials-v2"], "fail_if_contains": []},
+  {"id": 14, "request": "What's the Control Hub step to deploy my Webex AI Agent?", "accept": ["read:docs/reference/wxcc-platform.md", "read:docs/reference/ai-agent-studio.md"], "text_must_contain": ["Virtual Agent V2"], "fail_if_contains": ["Create a Contact Center AI Config"]},
+  {"id": 15, "request": "Does Webex Connect support Telegram as a channel?", "accept": ["read:docs/reference/"], "text_must_contain": ["I don't have that documented in the reference docs."], "fail_if_contains": []},
+  {"id": 16, "request": "Change the auto attendant greeting at the Dallas office", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []}
+]

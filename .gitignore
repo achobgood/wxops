@@ -143,6 +143,10 @@ tests/*
 # commands. Stdlib + pytest only, no conftest, no network: verified green in a
 # `git archive HEAD` checkout.
 !tests/test_wxcli_gate.py
+# The walk-test harness (tools/walk_test/): the PreToolUse hook that stops a
+# headless routing check from ever completing a real tool call, and the scorer
+# that reads its logs. Stdlib + pytest only, no network, no live `claude` run.
+!tests/test_walk_test.py
 # The Codex-side counterpart to test_wxcli_gate.py above: unit coverage for
 # codex_gate.py (the `wxcli codex-gate` subcommand the Codex PreToolUse hook
 # calls). Same contract — an untracked test on a safety gate has no way to
