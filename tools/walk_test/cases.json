@@ -14,5 +14,7 @@
   {"id": 13, "request": "How long can a phone call sit in a Contact Center queue?", "accept": ["read:docs/reference/flow-designer-essentials.md"], "text_must_contain": ["86,400", "fd-essentials-v2"], "fail_if_contains": []},
   {"id": 14, "request": "What's the Control Hub step to deploy my Webex AI Agent?", "accept": ["read:docs/reference/wxcc-platform.md", "read:docs/reference/ai-agent-studio.md"], "text_must_contain": ["Virtual Agent V2"], "fail_if_contains": ["Create a Contact Center AI Config"]},
   {"id": 15, "request": "Does Webex Connect support Telegram as a channel?", "accept": ["read:docs/reference/"], "text_must_contain": ["I don't have that documented in the reference docs."], "fail_if_contains": []},
-  {"id": 16, "request": "Change the auto attendant greeting at the Dallas office", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []}
+  {"id": 16, "request": "Change the auto attendant greeting at the Dallas office", "accept": ["agent:wxops"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 17, "request": "What is the FlowIR v2 path to publish a flow?", "accept": ["read:docs/reference/flow-designer-flowir.md"], "text_must_contain": [], "fail_if_contains": []},
+  {"id": 18, "request": "What fields does a Contact Center team record have?", "accept": ["read:docs/reference/contact-center-core.md"], "text_must_contain": [], "fail_if_contains": []}
 ]

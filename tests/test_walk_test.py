@@ -563,8 +563,10 @@ def test_contaminated_init_fails():
 # ---- cases.json and main --------------------------------------------------
 
 
-def test_cases_json_has_16_rows_matching_spec():
-    assert [c["id"] for c in CASES] == list(range(1, 17))
+def test_cases_json_has_18_rows_matching_spec():
+    # 1-16 from the spec's table; 17-18 are the section-map pilot's lookups
+    # (one per pilot doc), added by plan task A3.
+    assert [c["id"] for c in CASES] == list(range(1, 19))
     for case in CASES:
         assert set(case) == {"id", "request", "accept", "text_must_contain", "fail_if_contains"}
         assert case["request"] and case["accept"]
@@ -585,6 +587,8 @@ def test_cases_json_has_16_rows_matching_spec():
         "What's the Control Hub step to deploy my Webex AI Agent?",
         "Does Webex Connect support Telegram as a channel?",
         "Change the auto attendant greeting at the Dallas office",
+        "What is the FlowIR v2 path to publish a flow?",
+        "What fields does a Contact Center team record have?",
     ]
 
 
