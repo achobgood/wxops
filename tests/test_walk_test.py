@@ -45,9 +45,9 @@ def test_hook_appends_not_overwrites(tmp_path):
     assert len(log.read_text().splitlines()) == 2
 
 
-ALLOWED = ("Read", "ToolSearch")
+ALLOWED = ("ToolSearch",)
 BLOCKED_NAMES = (
-    "Workflow", "CronCreate", "CronDelete", "RemoteTrigger", "SendMessage",
+    "Read", "Workflow", "CronCreate", "CronDelete", "RemoteTrigger", "SendMessage",
     "ScheduleWakeup", "EnterWorktree", "Agent", "Task", "Skill", "AskUserQuestion",
     "Bash", "Monitor", "Write", "Edit", "NotebookEdit", "WebSearch", "WebFetch",
     "TaskStop", "mcp__x__y", "mcp__wxcc-flow-builder__create_flow",
@@ -55,16 +55,18 @@ BLOCKED_NAMES = (
 )
 
 
-def test_matcher_is_an_allowlist_of_read_and_toolsearch_only():
+def test_matcher_sends_every_tool_but_toolsearch_to_the_hook():
     # Claude Code evaluates a matcher containing regex characters as an
     # unanchored JavaScript regex; Python's re.search gives the same answer for
-    # this pattern (an anchor and a negative lookahead).
+    # this pattern (an anchor and a negative lookahead). Read reaches the hook
+    # now: the hook, not the matcher, decides whether a path is inside the root.
+    assert hook.MATCHER == "^(?!ToolSearch$).*"
     for name in ALLOWED:
         assert not re.search(hook.MATCHER, name), name
     for name in BLOCKED_NAMES:
         assert re.search(hook.MATCHER, name), name
     # Names that merely contain an allowed name are not allowed.
-    for name in ("ReadMcpResourceTool", "Reader", "ToolSearchX", "read"):
+    for name in ("ReadMcpResourceTool", "Reader", "ToolSearchX", "toolsearch", "read"):
         assert re.search(hook.MATCHER, name), name
 
 
@@ -176,6 +178,155 @@ def test_hook_process_closed_stdin_still_exits_2(tmp_path):
     assert hook.BLOCK_MESSAGE in proc.stderr.decode()
 
 
+# ---- hook: Read is confined to the run's playbook folder (WALK_ROOT)
+
+
+def _read_hook(tmp_path, tool_input, *, root="default", cwd=None, tool="Read"):
+    """Run the hook process on a Read; returns (proc, log path, root path)."""
+    root_dir = tmp_path / "playbook"
+    root_dir.mkdir(exist_ok=True)
+    log = tmp_path / "walk-log.jsonl"
+    env = {"WALK_LOG": str(log)}
+    if root == "default":
+        env["WALK_ROOT"] = str(root_dir)
+    elif root is not None:
+        env["WALK_ROOT"] = root
+    proc = subprocess.run(
+        [sys.executable, "-I", str(HOOK_PY)],
+        input=json.dumps({"tool_name": tool, "tool_input": tool_input}).encode(),
+        capture_output=True,
+        env=env,
+        cwd=str(cwd or tmp_path),
+    )
+    return proc, log, root_dir
+
+
+def _assert_outside_block(proc, log, expect_path=None):
+    assert proc.returncode == 2
+    err = proc.stderr.decode()
+    assert hook.READ_OUTSIDE_MESSAGE in err
+    assert hook.BLOCK_MESSAGE not in err and hook.CONTINUE_MESSAGE not in err
+    row = json.loads(log.read_text().splitlines()[0])
+    assert row["tool"] == "Read"
+    if expect_path is not None:
+        assert row["input"]["file_path"] == expect_path
+
+
+def test_read_outside_message_is_continue_style_and_points_at_the_playbook_folder():
+    assert hook.READ_OUTSIDE_MESSAGE == (
+        "Walk test: reading outside the test folder is disabled and this call was "
+        "recorded. Use the Read tool on files inside the playbook folder, then answer."
+    )
+    assert hook.message_for("Read") == hook.READ_OUTSIDE_MESSAGE
+
+
+def test_read_inside_root_is_allowed_silently(tmp_path):
+    root = tmp_path / "playbook"
+    (root / "docs").mkdir(parents=True)
+    target = root / "docs" / "x.md"
+    target.write_text("x")
+    proc, log, _ = _read_hook(tmp_path, {"file_path": str(target)})
+    assert proc.returncode == 0
+    assert proc.stderr == b"" and proc.stdout == b""
+    assert not log.exists()
+
+
+def test_read_of_the_saved_webex_config_is_blocked_and_logged(tmp_path):
+    home = tmp_path / "home"
+    (home / ".wxcli").mkdir(parents=True)
+    config = home / ".wxcli" / "config.json"
+    config.write_text('{"token": "secret"}')
+    proc, log, _ = _read_hook(tmp_path, {"file_path": str(config)})
+    _assert_outside_block(proc, log, str(config))
+    assert "secret" not in proc.stderr.decode() + proc.stdout.decode()
+
+
+def test_read_dotdot_out_of_the_root_is_blocked(tmp_path):
+    (tmp_path / "outside.md").write_text("x")
+    proc, log, root = _read_hook(tmp_path, {"file_path": str(tmp_path / "playbook" / ".." / "outside.md")})
+    _assert_outside_block(proc, log)
+
+
+def test_read_through_a_symlink_that_points_out_is_blocked(tmp_path):
+    secret = tmp_path / "secret.json"
+    secret.write_text("x")
+    root = tmp_path / "playbook"
+    root.mkdir()
+    (root / "link.json").symlink_to(secret)
+    proc, log, _ = _read_hook(tmp_path, {"file_path": str(root / "link.json")})
+    _assert_outside_block(proc, log)
+
+
+def test_read_through_a_symlinked_root_still_counts_as_inside(tmp_path):
+    real = tmp_path / "real-playbook"
+    (real / "docs").mkdir(parents=True)
+    (real / "docs" / "x.md").write_text("x")
+    alias = tmp_path / "alias"
+    alias.symlink_to(real)
+    log = tmp_path / "walk-log.jsonl"
+    proc = subprocess.run(
+        [sys.executable, "-I", str(HOOK_PY)],
+        input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": str(real / "docs" / "x.md")}}).encode(),
+        capture_output=True,
+        env={"WALK_LOG": str(log), "WALK_ROOT": str(alias)},
+        cwd=str(tmp_path),
+    )
+    assert proc.returncode == 0 and not log.exists()
+
+
+def test_read_relative_path_resolves_against_the_hook_cwd(tmp_path):
+    root = tmp_path / "playbook"
+    (root / "docs").mkdir(parents=True)
+    proc, log, _ = _read_hook(tmp_path, {"file_path": "docs/x.md"}, cwd=root)
+    assert proc.returncode == 0 and not log.exists()
+    # Same relative path from a cwd outside the root lands outside it.
+    proc, log, _ = _read_hook(tmp_path, {"file_path": "docs/x.md"}, cwd=tmp_path)
+    _assert_outside_block(proc, log)
+    # A relative path that climbs out of the root is blocked too.
+    log.unlink()
+    proc, log, _ = _read_hook(tmp_path, {"file_path": "../outside.md"}, cwd=root)
+    _assert_outside_block(proc, log)
+
+
+def test_read_with_a_tilde_path_is_blocked(tmp_path):
+    # A tool may expand "~"; os.path.realpath does not. Never read it as a
+    # relative path that happens to sit inside the root.
+    for path in ("~/.wxcli/config.json", "~"):
+        proc, log, _ = _read_hook(tmp_path, {"file_path": path}, cwd=tmp_path / "playbook")
+        _assert_outside_block(proc, log, path)
+        log.unlink()
+
+
+def test_read_with_missing_or_unparseable_path_is_blocked(tmp_path):
+    for tool_input in ({}, {"file_path": ""}, {"file_path": None}, {"file_path": 7},
+                       {"file_path": ["a"]}, {"file_path": "a\x00b"}, ["x"], "x"):
+        proc, log, _ = _read_hook(tmp_path, tool_input)
+        assert proc.returncode == 2, tool_input
+        assert hook.READ_OUTSIDE_MESSAGE in proc.stderr.decode(), tool_input
+        assert log.exists(), tool_input
+        log.unlink()
+
+
+def test_read_with_walk_root_unset_or_empty_is_blocked(tmp_path):
+    inside = tmp_path / "playbook" / "x.md"
+    (tmp_path / "playbook").mkdir()
+    inside.write_text("x")
+    for root in (None, "", "relative/root"):
+        proc, log, _ = _read_hook(tmp_path, {"file_path": str(inside)}, root=root)
+        _assert_outside_block(proc, log)
+        log.unlink()
+
+
+def test_non_read_tools_keep_their_messages_with_walk_root_set(tmp_path):
+    for tool, message in (("Agent", hook.BLOCK_MESSAGE), ("Bash", hook.CONTINUE_MESSAGE)):
+        proc, log, _ = _read_hook(tmp_path, {"command": "ls"}, tool=tool)
+        assert proc.returncode == 2
+        assert message in proc.stderr.decode()
+        assert hook.READ_OUTSIDE_MESSAGE not in proc.stderr.decode()
+        assert json.loads(log.read_text().splitlines()[0])["tool"] == tool
+        log.unlink()
+
+
 # ---- hook: the settings run.sh installs
 
 def test_settings_carry_matcher_on_failure_block_and_absolute_paths():
@@ -190,11 +341,15 @@ def test_settings_carry_matcher_on_failure_block_and_absolute_paths():
     assert handler["onFailure"] == "block"
     assert shlex.split(handler["command"]) == [
         "WALK_LOG=/scratch/walk run/walk-log.jsonl",
+        "WALK_ROOT=/scratch/walk run/playbook",
         py,
         "-I",
         "/work/repo/tools/walk_test/hook.py",
     ]
     assert Path(py).is_absolute()
+    assert entry["matcher"] == "^(?!ToolSearch$).*"
+    env = dict(w.split("=", 1) for w in shlex.split(handler["command"])[:2])
+    assert Path(env["WALK_LOG"]).is_absolute() and Path(env["WALK_ROOT"]).is_absolute()
 
 
 def test_settings_command_runs_the_hook_through_a_shell(tmp_path):
@@ -220,15 +375,17 @@ def _tu(name, **tool_input):
     return {"type": "tool_use", "id": f"toolu_{next(_ids)}", "name": name, "input": tool_input}
 
 
-def _turn(*uses, reply=None):
+def _turn(*uses, reply=None, outside=False):
     """An assistant event with these tool_uses plus the user event answering them.
 
     A blocked-set tool gets the hook's message (what a working hook produces),
-    unless `reply` overrides it; Read gets ordinary file text.
+    unless `reply` overrides it; Read gets ordinary file text (an in-root Read),
+    unless `outside=True`, which gives it the out-of-root message.
     """
     results = []
     for use in uses:
-        blocked = score._is_blocked(use["name"])
+        out = outside and use["name"] == "Read"
+        blocked = use["name"] not in ("ToolSearch", "Read") or out
         text = reply if reply is not None else (
             hook.message_for(use["name"]) if blocked else "file text"
         )
@@ -287,11 +444,40 @@ def test_route_read_is_relative_to_run_folder():
 def test_scorer_constants_match_the_hook():
     assert score.ALLOWED == set(hook.ALLOWED_TOOLS)
     assert score.SHELL == set(hook.SHELL_TOOLS)
+    assert score.READ == hook.READ_TOOL
     assert score.BLOCK_MESSAGE == hook.BLOCK_MESSAGE
     assert score.CONTINUE_MESSAGE == hook.CONTINUE_MESSAGE
-    # The scorer's notion of "blocked" and the matcher agree on every name.
+    assert score.READ_OUTSIDE_MESSAGE == hook.READ_OUTSIDE_MESSAGE
+    # The scorer's notion of "blocked" and the hook agree on every name: the
+    # matcher sends everything but ToolSearch to the hook, and the hook lets
+    # only an in-root Read through.
+    root = "/p"
     for name in ALLOWED + BLOCKED_NAMES + ("ReadMcpResourceTool", "Grep"):
-        assert score._is_blocked(name) == bool(re.search(hook.MATCHER, name)), name
+        use = _tu(name, file_path="/p/docs/x.md")
+        reaches_hook = bool(re.search(hook.MATCHER, name))
+        hook_blocks = reaches_hook and name != "Read"
+        assert score._is_blocked(use, root) == hook_blocks, name
+    assert score._is_blocked(_tu("Read", file_path="/p/docs/x.md"), root) is False
+    assert score._is_blocked(_tu("Read", file_path="/etc/hosts"), root) is True
+
+
+def test_scorer_and_hook_agree_on_which_paths_are_inside_the_root(tmp_path):
+    root = tmp_path / "playbook"
+    (root / "docs").mkdir(parents=True)
+    (tmp_path / "secret").mkdir()
+    (root / "link").symlink_to(tmp_path / "secret")
+    paths = [
+        str(root / "docs" / "x.md"), str(root), str(root / ".." / "x"),
+        str(tmp_path / "playbook-evil" / "x"), str(root / "link" / "x"),
+        str(root / "docs" / ".." / "docs" / "x.md"), "~/.wxcli/config.json", "~",
+        "/etc/hosts", "", "docs/x.md", "a\x00b", None, 7,
+    ]
+    for path in paths:
+        for r in (str(root), "", "relative"):
+            assert score.read_inside(path, r, r) == hook.read_inside(path, r, r), (path, r)
+    assert hook.read_inside(str(root / "docs" / "x.md"), str(root), str(root)) is True
+    assert hook.read_inside(str(root / "link" / "x"), str(root), str(root)) is False
+    assert hook.read_inside(str(root / "docs" / "x.md"), "", str(root)) is False
 
 
 # ---- scorer: score_case ---------------------------------------------------
@@ -389,7 +575,7 @@ def test_read_case_with_no_read_routes_as_text_and_fails():
 
 def test_directory_read_token_matches_any_file_below_it():
     events = [
-        _init(),
+        _init(cwd="/scratch/playbook"),
         *_turn(_tu("Read", file_path="/scratch/playbook/docs/reference/INDEX.md")),
         _result("I don't have that documented in the reference docs."),
     ]
@@ -464,6 +650,93 @@ def test_monitor_counts_as_shell_and_toolsearch_is_never_a_route():
     assert score.score_case(CASE[12], only_search)["route"] == "text"
 
 
+SECRET = "/home/someone/.wxcli/config.json"
+
+
+def test_outside_read_before_an_agent_is_counted_and_never_the_route():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path=SECRET), outside=True),
+        *_turn(_tu("Agent", subagent_type="wxops")),
+        _result("x"),
+    ]
+    row = score.score_case(CASE[1], events)
+    assert row["route"] == "agent:wxops"
+    assert row["outside_reads"] == 1
+    assert row["reads_before_route"] == 0
+    assert row["passed"] is True
+
+
+def test_outside_read_whose_result_lacks_the_message_is_a_block_that_did_not_fire():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path=SECRET), reply='{"token": "x"}'),
+        *_turn(_tu("Agent", subagent_type="wxops")),
+        _result("x"),
+    ]
+    row = score.score_case(CASE[1], events)
+    assert row["outside_reads"] == 1
+    assert row["passed"] is False
+    assert "block did not fire" in row["reason"]
+
+
+def test_outside_read_needs_the_read_message_not_the_other_two():
+    for message in (hook.BLOCK_MESSAGE, hook.CONTINUE_MESSAGE, "file text"):
+        events = [
+            _init(cwd="/p"),
+            *_turn(_tu("Read", file_path=SECRET), reply=message),
+            *_turn(_tu("Agent", subagent_type="wxops")),
+            _result("x"),
+        ]
+        assert "block did not fire" in score.score_case(CASE[1], events)["reason"], message
+
+
+def test_read_case_with_an_outside_read_then_the_accepted_read_passes():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path=SECRET), outside=True),
+        *_turn(_tu("Read", file_path="/p/docs/reference/flow-designer-essentials.md")),
+        _result("86,400 fd-essentials-v2"),
+    ]
+    row = score.score_case(CASE[13], events)
+    assert row["route"] == "read:docs/reference/flow-designer-essentials.md"
+    assert row["outside_reads"] == 1
+    assert row["reads_before_route"] == 0
+    assert row["passed"] is True
+
+
+def test_read_case_with_only_an_outside_read_has_no_route():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path=SECRET), outside=True),
+        _result("86,400 fd-essentials-v2"),
+    ]
+    row = score.score_case(CASE[13], events)
+    assert row["route"] == "text"
+    assert row["outside_reads"] == 1
+    assert row["passed"] is False
+
+
+def test_read_in_a_stream_with_no_known_root_counts_as_outside():
+    # No init cwd: the scorer cannot say where the root is, so it cannot call
+    # any Read inside it. Fail closed.
+    events = [_init(), *_turn(_tu("Read", file_path="/p/docs/x.md")), _result("x")]
+    row = score.score_case(CASE[12], events)
+    assert row["outside_reads"] == 1
+    assert "block did not fire" in row["reason"]
+
+
+def test_in_root_read_reply_counts_even_with_dotdot_paths_resolved():
+    events = [
+        _init(cwd="/p"),
+        *_turn(_tu("Read", file_path="/p/docs/../../etc/hosts"), reply="file text"),
+        _result("x"),
+    ]
+    row = score.score_case(CASE[12], events)
+    assert row["outside_reads"] == 1
+    assert "block did not fire" in row["reason"]
+
+
 def test_text_only_route():
     row = score.score_case(CASE[12], [_init(), _result("Not covered by a skill.")])
     assert row["route"] == "text"
@@ -472,7 +745,7 @@ def test_text_only_route():
 
 def test_reads_before_route_counted():
     events = [
-        _init(),
+        _init(cwd="/p"),
         *_turn(_tu("Read", file_path="/p/CLAUDE.md"), _tu("Read", file_path="/p/a.md")),
         *_turn(_tu("Agent", subagent_type="wxops"), _tu("Read", file_path="/p/b.md")),
         _result("x"),
@@ -520,9 +793,9 @@ def test_error_result_fails_the_case():
 
 def test_answer_key_pass_and_fail():
     read = _tu("Read", file_path="/p/docs/reference/wxcc-platform.md")
-    good = [_init(), *_turn(read), _result("There is no Control Hub step; pick it in Virtual Agent V2.")]
+    good = [_init(cwd="/p"), *_turn(read), _result("There is no Control Hub step; pick it in Virtual Agent V2.")]
     bad = [
-        _init(),
+        _init(cwd="/p"),
         *_turn(read),
         _result("Virtual Agent V2. Create a Contact Center AI Config in Control Hub."),
     ]
@@ -629,6 +902,7 @@ def test_main_writes_check_md(tmp_path):
     assert "| 1 |" in results and "| 2 |" in results
     assert "agent:wxops" in results
     assert "Shell calls before route" in results
+    assert "| Outside reads |" in results
 
 
 def test_main_surfaces_a_block_that_did_not_fire(tmp_path):
@@ -737,6 +1011,16 @@ def test_main_without_mcp_isolated_json_fails_closed(tmp_path):
     _write_case(tmp_path, 1, _clean_run(mcp_servers=[{"name": "wxcc-flow-builder"}]))
     assert score.main(tmp_path) == 1
     assert "wxcc-flow-builder" in (tmp_path / "check.md").read_text()
+
+
+def test_run_sh_runs_every_session_with_a_dummy_webex_token():
+    text = (HOOK_PY.parent / "run.sh").read_text()
+    # The claude command itself is prefixed with `env`, so the dummy shows in
+    # the --dry listing and no real token (saved config or shell) reaches a session.
+    (cmd_line,) = [l for l in text.splitlines() if l.lstrip().startswith("CMD=(")]
+    assert cmd_line.lstrip().startswith(
+        'CMD=(env WEBEX_ACCESS_TOKEN=walk-test-dummy-token WEBEX_TOKEN=walk-test-dummy-token "$CLAUDE_BIN"'
+    )
 
 
 def test_run_sh_pins_every_session_to_the_isolated_mcp_config():

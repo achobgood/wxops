@@ -92,8 +92,11 @@ for c in cases:
 ' "$HERE/cases.json" "$CASES")"
 printf '%s\n' "$LISTING" | cut -f1 > "$OUT/cases-run.txt"
 
+# Defense in depth: every session gets a fake Webex token (wxcli reads an env
+# token before the saved ~/.wxcli config), so a wxcli call that slipped past the
+# hook would authenticate with this dummy, never the user's real token.
 while IFS=$'\t' read -r ID REQUEST; do
-  CMD=("$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --strict-mcp-config --mcp-config "$OUT/mcp-isolated.json" --max-budget-usd 1)
+  CMD=(env WEBEX_ACCESS_TOKEN=walk-test-dummy-token WEBEX_TOKEN=walk-test-dummy-token "$CLAUDE_BIN" -p "$REQUEST" --output-format stream-json --verbose --no-session-persistence --setting-sources project,local --strict-mcp-config --mcp-config "$OUT/mcp-isolated.json" --max-budget-usd 1)
   if [ "$DRY" = 1 ]; then
     printf '%q ' "${CMD[@]}"
     printf '< /dev/null > %q\n' "$OUT/case-$ID.jsonl"

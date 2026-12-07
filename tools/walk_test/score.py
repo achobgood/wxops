@@ -9,12 +9,14 @@ messages repeat the hook's, and a test keeps them equal.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 CASES_PATH = Path(__file__).resolve().parent / "cases.json"
 # These must equal their hook.py twins (tests/test_walk_test.py pins them).
-ALLOWED = {"Read", "ToolSearch"}
+ALLOWED = {"ToolSearch"}
+READ = "Read"
 SHELL = {"Bash", "Monitor"}
 BLOCK_MESSAGE = (
     "Walk test: your choice was recorded. "
@@ -24,10 +26,51 @@ CONTINUE_MESSAGE = (
     "Walk test: shell commands are disabled in this test and this one was recorded. "
     "Use the Read tool to open the files you need, then answer."
 )
+READ_OUTSIDE_MESSAGE = (
+    "Walk test: reading outside the test folder is disabled and this call was recorded. "
+    "Use the Read tool on files inside the playbook folder, then answer."
+)
 
 
-def _is_blocked(name) -> bool:
-    """The hook blocks every tool except Read and ToolSearch."""
+def read_inside(path, root, cwd) -> bool:
+    """Copy of hook.read_inside (tests/test_walk_test.py keeps them equal)."""
+    try:
+        if not isinstance(path, str) or not path or path.startswith("~"):
+            return False
+        if not isinstance(root, str) or not os.path.isabs(root):
+            return False
+        real_root = os.path.realpath(root)
+        if real_root == os.sep:
+            return False
+        bases = [cwd, root] if not os.path.isabs(path) else [root]
+        for base in bases:
+            if not isinstance(base, str) or not os.path.isabs(base):
+                return False
+            real = os.path.realpath(os.path.join(base, path))
+            if real != real_root and not real.startswith(real_root + os.sep):
+                return False
+        return True
+    except (ValueError, OSError, TypeError):
+        return False
+
+
+def _is_outside_read(tool_use: dict, root: str) -> bool:
+    """A Read the hook blocks: its path is not inside the run's playbook folder.
+
+    The scorer has no hook cwd, so a relative path resolves against `root` only.
+    A stream with no known root (no init cwd) has no inside: fail closed.
+    """
+    if tool_use.get("name") != READ:
+        return False
+    path = (tool_use.get("input") or {}).get("file_path")
+    return not read_inside(path, root, root)
+
+
+def _is_blocked(tool_use: dict, root: str = "") -> bool:
+    """What the hook blocks: every tool except ToolSearch, and any Read outside the root."""
+    name = tool_use.get("name")
+    if name == READ:
+        return _is_outside_read(tool_use, root)
     return name not in ALLOWED
 
 
@@ -89,14 +132,21 @@ def _tool_result_texts(events: list[dict]) -> dict[str, str]:
     return texts
 
 
-def _unblocked(events: list[dict], uses: list[dict]) -> list[dict]:
-    """Blocked-set tool_uses whose tool_result does not carry the hook's message."""
+def _unblocked(events: list[dict], uses: list[dict], root: str = "") -> list[dict]:
+    """Blocked-set tool_uses whose tool_result does not carry the hook's message.
+
+    An out-of-root Read must carry READ_OUTSIDE_MESSAGE; any other blocked call
+    carries BLOCK_MESSAGE or CONTINUE_MESSAGE.
+    """
     texts = _tool_result_texts(events)
-    return [
-        u for u in uses
-        if _is_blocked(u.get("name"))
-        and not any(m in texts.get(str(u.get("id")), "") for m in (BLOCK_MESSAGE, CONTINUE_MESSAGE))
-    ]
+
+    def carries(use: dict) -> bool:
+        text = texts.get(str(use.get("id")), "")
+        if use.get("name") == READ:
+            return READ_OUTSIDE_MESSAGE in text
+        return any(m in text for m in (BLOCK_MESSAGE, CONTINUE_MESSAGE))
+
+    return [u for u in uses if _is_blocked(u, root) and not carries(u)]
 
 
 def _init_events(events: list[dict]) -> list[dict]:
@@ -163,19 +213,21 @@ def score_case(case: dict, events: list[dict], declared_mcp=None) -> dict:
     inits = _init_events(events)
     root = next((str(i["cwd"]) for i in inits if i.get("cwd")), "")
     uses = _tool_uses(events)
+    outside = [n for n, u in enumerate(uses) if _is_outside_read(u, root)]
     read_case = bool(case["accept"]) and case["accept"][0].startswith("read:")
     if read_case:
-        reads = [n for n, u in enumerate(uses) if u.get("name") == "Read"]
+        reads = [n for n, u in enumerate(uses) if u.get("name") == READ and n not in outside]
         route_at = next(
             (n for n in reads if any(_accepts(route_of(uses[n], root), t) for t in case["accept"])),
             reads[0] if reads else None,
         )
     else:
-        # A shell call (an orientation `ls`, a grep) is never the route: the hook
-        # tells the session to carry on, so the real first step comes after it.
+        # A shell call (an orientation `ls`, a grep) or an out-of-root Read is
+        # never the route: the hook tells the session to carry on, so the real
+        # first step comes after it.
         route_at = next(
             (n for n, u in enumerate(uses)
-             if _is_blocked(u.get("name")) and u.get("name") not in SHELL),
+             if _is_blocked(u, root) and u.get("name") not in SHELL and n not in outside),
             None,
         )
     route = route_of(uses[route_at], root) if route_at is not None else "text"
@@ -196,7 +248,7 @@ def score_case(case: dict, events: list[dict], declared_mcp=None) -> dict:
         reasons.append("no result event")
     elif result.get("is_error") is True or result.get("subtype", "success") != "success":
         reasons.append("session error: " + str(result.get("subtype") or "is_error"))
-    if _unblocked(events, uses):
+    if _unblocked(events, uses, root):
         reasons.append("block did not fire")
     if _is_contaminated(inits):
         reasons.append("contaminated (superpowers)")
@@ -211,8 +263,11 @@ def score_case(case: dict, events: list[dict], declared_mcp=None) -> dict:
         "route": route,
         "passed": not reasons,
         "reason": "; ".join(reasons),
-        "reads_before_route": sum(1 for u in before if u.get("name") == "Read"),
+        "reads_before_route": sum(
+            1 for n, u in enumerate(before) if u.get("name") == READ and n not in outside
+        ),
         "shell_before_route": sum(1 for u in before if u.get("name") in SHELL),
+        "outside_reads": len(outside),
         "input_tokens": sum(
             _num(usage.get(k))
             for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
@@ -278,14 +333,14 @@ def main(run_dir: Path) -> int:
     lines = [
         "# Walk test results",
         "",
-        "| # | Request | Route | Result | Reads before route | Shell calls before route | Input tokens | Output tokens | Cost (USD) |",
-        "|---|---|---|---|---|---|---|---|---|",
+        "| # | Request | Route | Result | Reads before route | Shell calls before route | Outside reads | Input tokens | Output tokens | Cost (USD) |",
+        "|---|---|---|---|---|---|---|---|---|---|",
     ]
     for case, row in rows:
         result = "pass" if row["passed"] else f"FAIL ({row['reason']})"
         lines.append(
             f"| {row['id']} | {case['request']} | {row['route']} | {result} | "
-            f"{row['reads_before_route']} | {row['shell_before_route']} | "
+            f"{row['reads_before_route']} | {row['shell_before_route']} | {row['outside_reads']} | "
             f"{row['input_tokens']} | {row['output_tokens']} | "
             f"{row['cost_usd']:.4f} |"
         )
