@@ -1,0 +1,16 @@
+spec-sync 2026-12-07 failed closed: commands removed upstream (contract §6 — must reach a human).
+
+python3 tools/update-specs.py:
+  DIFF webex-contact-center.json (356 → 354 paths, -2 removed)
+       - /organization/{orgid}/entry-point/bulk-export
+       - /organization/{orgid}/multimedia-profile/bulk-export
+
+python3 tools/spec_sync.py --skip-update --run-dir .spec-sync (exit 1), tail:
+
+>>> /usr/local/bin/python3 -m tools.drift_check --refresh-name-lock
+  REMOVED   cc_entry_point list-bulk-export  GET /organization/{}/entry-point/bulk-export
+  REMOVED   cc_multimedia_profile list-bulk-export  GET /organization/{}/multimedia-profile/bulk-export
+name-lock refresh REFUSED: a locked name moved or vanished. Pin it back via tag_overrides -> command_name_overrides and regenerate, or pass --force to accept a deliberate rename/removal (say why in the commit).
+spec-sync: step failed (exit 1) — aborting before later steps run against inconsistent state. src/wxcli/commands/ may already be regenerated: fix forward (pin the moved name via tag_overrides -> command_name_overrides in tools/field_overrides.yaml and re-run) or roll back with git checkout -- src/wxcli/commands/ specs/
+
+Docs still citing the removed commands: docs/reference/contact-center-core.md:703,744,1024 (cc-entry-point / cc-multimedia-profile list-bulk-export). See also contact-center-analytics.md gotcha 17 (bulk-export deprecation, April 2026).
