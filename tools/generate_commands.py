@@ -757,11 +757,11 @@ def main():
     # blocks. Merging alone would have taken check 9 from 0 to 15, because
     # `Features:  Call Queue`'s folder-level `list:` block applies its four
     # columns to every list-shaped command in the tag (root cause #2 in
-    # tools/CLAUDE.md's table-columns entry) — the shadowing had been
+    # docs/architecture/cli-surface-decisions.md's table-columns entry) — the shadowing had been
     # accidentally shielding the tree from it. So the blocks were fixed FIRST
     # (migrated to per-command form, or deleted after re-verification against
     # their response schemas), and the merge landed after. Both halves are in
-    # tools/CLAUDE.md.
+    # docs/architecture/cli-surface-decisions.md.
     #
     # The merge is SHALLOW: a key present in both is taken from tag_overrides
     # whole, which would silently discard the top-level copy — the same defect

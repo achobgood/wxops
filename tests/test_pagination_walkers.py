@@ -378,7 +378,7 @@ class TestDefaultsUnchanged:
     # the `paginates` branch where `--limit 0` already walks. So they behave like
     # the other 53 for the same declared reason, and the move is correct.
     #
-    # 55 -> 56 on 2026-09-08, deliberately, by the rule tools/CLAUDE.md states
+    # 55 -> 56 on 2026-09-08, deliberately, by the rule docs/architecture/cli-surface-decisions.md states
     # under "`--all` is only as good as the spec's paging declaration": the
     # branch is chosen by what the spec DECLARES, in `_pagination_style`
     # (openapi_parser.py) and the `ep.paginates` fork in `_render_list_command`.

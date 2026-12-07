@@ -13,7 +13,7 @@ creates, which keeps Claude Code's built-in rules.
 This guards against accidents. It is not a security boundary: anything that can
 type into a real terminal can answer the prompt. The gate hook refusing
 `wxcli configure` for every agent, and the CLAUDE.md statement, close the
-ordinary paths. Decision record: tools/CLAUDE.md § Decision Record — CLI Surface.
+ordinary paths. Decision record: docs/architecture/cli-surface-decisions.md.
 """
 from __future__ import annotations
 

@@ -173,7 +173,7 @@ Checks (docs/arch/target-architecture.md §A6):
       this is the other direction, at FIELD level: everything real is still
       referenced, and still means what the docs say it means. Three tiers,
       split by measurement over the last 8 upstream refreshes rather than by
-      taste (see tools/CLAUDE.md, "Check 19"). GATED — structural deltas: an
+      taste (see docs/architecture/cli-surface-decisions.md, "Check 19"). GATED — structural deltas: an
       operation, field, tag, requiredness or enum appearing, disappearing or
       moving (median 34 per refresh, max 215; no judgement involved). GATED —
       an ID-kind flip: a description that called a value a name now calls it
@@ -1968,7 +1968,7 @@ def doc_invocations(surface: dict, positional_surface: dict):
     Each item: {file, line, group, command, tokens, in_code, prefixless, sig}.
     Checks 10 and 11 both consume this so a citation is parsed exactly once and
     the same way. The token-level corrections below each cost a debugging
-    session to find (see tools/CLAUDE.md § "Check 10"); duplicating the walk per
+    session to find (see docs/architecture/cli-surface-decisions.md § "Check 10"); duplicating the walk per
     check is how they come back on one check and not the other.
 
     Unresolved names are check 2's job and are skipped, exactly as check 6 skips
@@ -3057,7 +3057,7 @@ def check_registry_counts() -> list[dict]:
 
     The count is derived from the registry by ``ast`` — reading the source, never
     importing it. Runtime derivation was considered and rejected: the CLI mounts
-    groups lazily (870ms -> 108ms startup, see tools/CLAUDE.md), and importing
+    groups lazily (870ms -> 108ms startup, see docs/architecture/cli-surface-decisions.md), and importing
     the transform stack just to render a docstring would give that back. A gate
     check also covers the claims a runtime value cannot reach at all — the ones
     in CLAUDE.md and SKILL.md.
@@ -6513,29 +6513,48 @@ def strip_fences(text: str) -> str:
     return "\n".join(out)
 
 
-def heading_slugs(body: str) -> set[str]:
-    """Every anchor GitHub would mint for this document's headings.
-
-    Mirrors GitHub's slugger: strip inline code and link syntax, drop emphasis
-    and punctuation, lowercase, spaces to hyphens. Repeated heading text gets
-    the `-1`, `-2` … suffixes GitHub appends, so both forms are accepted.
-    """
-    slugs, seen = set(), {}
-    for line in body.split("\n"):
+def _heading_walk(body: str) -> list[tuple[int, int, str, str, str]]:
+    """`(line_no, level, display_text, base, slug)` per heading; see heading_entries."""
+    entries, seen = [], {}
+    for line_no, line in enumerate(body.split("\n"), 1):
         m = _HEADING.match(line)
         if not m:
             continue
-        text = m.group(2)
-        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)   # [label](url) -> label
+        display = m.group(2).strip()
+        text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2))   # [label](url) -> label
         text = text.replace("`", "")
         text = re.sub(r"[*_~]", "", text)
         text = re.sub(r"[^\w\s-]", "", text, flags=re.UNICODE)
         base = re.sub(r"\s", "-", text.strip().lower())
         n = seen.get(base, 0)
         seen[base] = n + 1
-        slugs.add(base if n == 0 else f"{base}-{n}")
-        slugs.add(base)
-    return slugs
+        entries.append((line_no, len(m.group(1)), display, base,
+                        base if n == 0 else f"{base}-{n}"))
+    return entries
+
+
+def heading_entries(body: str) -> list[tuple[int, int, str, str]]:
+    """Every heading as `(line_no, level, display_text, slug)`, in document order.
+
+    `body` is already `strip_fences`-ed, so line numbers are true to the file.
+    The slug mirrors GitHub's slugger: strip inline code and link syntax, drop
+    emphasis and punctuation, lowercase, spaces to hyphens. Repeated heading
+    text gets the `-1`, `-2` … suffix GitHub appends, so the slug here is the
+    one a link must use. `display_text` is the heading as written (trailing
+    `#`s removed). tools/section_map.py builds its links from this.
+    """
+    return [(ln, lvl, text, slug) for ln, lvl, text, _base, slug
+            in _heading_walk(body)]
+
+
+def heading_slugs(body: str) -> set[str]:
+    """Every anchor GitHub would mint for this document's headings.
+
+    A repeated heading accepts both the suffixed slug and the unsuffixed base,
+    so a link written either way passes.
+    """
+    return {s for _ln, _lvl, _text, base, slug in _heading_walk(body)
+            for s in (slug, base)}
 
 
 def check_reference_doc_shape(
@@ -6549,6 +6568,10 @@ def check_reference_doc_shape(
       * every in-document `](#anchor)` lands on a heading in the same file
       * the file ends with exactly one newline
       * a `## See Also` section exists
+      * a doc that carries a generated section map (`<!-- section-map:`) has a
+        CURRENT one: the map's line numbers are absolute, so an edit above a
+        section makes it point at the wrong lines (refresh with
+        `tools/section_map.py --write`)
 
     The anchor rule is the one with teeth. It is the only check in this gate
     that reads a doc as a DOCUMENT rather than as a carrier of wxcli commands,
@@ -6560,9 +6583,11 @@ def check_reference_doc_shape(
 
     ADVISORY are conventions with real exceptions on disk — a doc may
     legitimately have no gotchas to record, and a short one needs no contents
-    list. They are reported so a gap is visible, never failed, because a gate
-    that fails on a judgement call is a gate someone switches off.
+    list. A doc of 32,768 bytes or more with no section map at all is also
+    ADVISORY. They are reported so a gap is visible, never failed, because a
+    gate that fails on a judgement call is a gate someone switches off.
     """
+    from tools import section_map  # noqa: PLC0415 — section_map imports this module
     root = REFERENCE_DIR if reference_dir is None else Path(reference_dir)
     failures, advisories = [], []
     for path in sorted(root.glob("*.md")):
@@ -6607,6 +6632,29 @@ def check_reference_doc_shape(
         if not any("table of contents" in h or h == "contents" for h in lower):
             advisories.append({"file": f"docs/reference/{path.name}",
                                "detail": f"no contents list ({len(h2)} sections)"})
+
+        # A doc this big is read by line range, not top to bottom: the generated
+        # map (tools/section_map.py) is how an agent finds the range. A map that
+        # exists but is stale is GATED: its numbers are absolute, so any edit
+        # above a section sends an agent to the wrong lines, and the map ships.
+        # A big doc with no map stays advisory (maps are piloted on three docs).
+        marker = next((n for n, ln in enumerate(body.split("\n"), 1)
+                       if ln.startswith(section_map.MAP_START)), None)
+        if marker is not None:
+            try:
+                current = section_map.is_current(raw)
+            except ValueError:  # a block with no closing marker is stale too
+                current = False
+            if not current:
+                failures.append({
+                    "file": f"docs/reference/{path.name}", "line": marker,
+                    "kind": "stale section map",
+                    "detail": "line ranges no longer match the headings; run "
+                              f"tools/section_map.py --write {path.name}"})
+        elif len(raw.encode("utf-8")) >= section_map.LARGE_DOC_BYTES:
+            advisories.append({"file": f"docs/reference/{path.name}",
+                               "detail": f"no section map "
+                                         f"({len(raw.encode('utf-8'))} bytes)"})
     return failures, advisories
 
 
@@ -6882,7 +6930,7 @@ def diff_spec_semantics(old: dict, new: dict) -> tuple[list, list, list]:
     """(structural, kind_flips, prose) between a snapshot and a recomputation.
 
     Three tiers, and the split was measured over the last 8 upstream refreshes
-    rather than chosen by taste (see tools/CLAUDE.md, "Check 19"):
+    rather than chosen by taste (see docs/architecture/cli-surface-decisions.md, "Check 19"):
 
     * STRUCTURAL — an operation, field, requiredness or enum appearing or
       disappearing. Median 14 per refresh, max 192. Nothing here needs a
