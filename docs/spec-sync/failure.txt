@@ -1,0 +1,20 @@
+spec-sync 2026-12-14 — failed closed at §1 step 2 (python3 tools/spec_sync.py --skip-update --run-dir .spec-sync, exit 1)
+Base: origin/main 540f2a18d891ad561805d94420b3072242a5431e
+Upstream: webex-contact-center.json 356 -> 354 paths, removed /organization/{orgid}/entry-point/bulk-export and /organization/{orgid}/multimedia-profile/bulk-export. A command removed upstream must reach a human (contract §6); §2 A pins only MOVED names and --force is a human decision.
+
+--- verbatim tail of step 2 output ---
+Total: 2 tags, 18 commands
+Manifest: _registry.py updated (197 groups)
+
+>>> /usr/local/bin/python3 -m tools.drift_check --refresh-name-lock
+  LOCK      ai_receptionist create-knowledge-base-disclaimers  POST /telephony/config/knowledgeBaseDisclaimers
+  LOCK      ai_receptionist list-sync-histories  GET /telephony/config/knowledgeBases/{}/documents/{}/syncHistories
+  LOCK      ai_receptionist show-knowledge-base-disclaimers  GET /telephony/config/knowledgeBaseDisclaimers
+  LOCK      ai_receptionist show-limits  GET /telephony/config/locations/{}/aiReceptionists/{}/limits
+  LOCK      ai_receptionist trigger-manual-sync  POST /telephony/config/knowledgeBases/{}/documents/{}/actions/manualSync/invoke
+  LOCK      ai_receptionist update-limits  PUT /telephony/config/locations/{}/aiReceptionists/{}/limits
+  LOCK      ai_receptionist validate-knowledge-base  POST /telephony/config/knowledgeBases/{}/documents/actions/validateUrl/invoke
+  REMOVED   cc_entry_point list-bulk-export  GET /organization/{}/entry-point/bulk-export
+  REMOVED   cc_multimedia_profile list-bulk-export  GET /organization/{}/multimedia-profile/bulk-export
+name-lock refresh REFUSED: a locked name moved or vanished. Pin it back via tag_overrides -> command_name_overrides and regenerate, or pass --force to accept a deliberate rename/removal (say why in the commit).
+spec-sync: step failed (exit 1) — aborting before later steps run against inconsistent state. src/wxcli/commands/ may already be regenerated: fix forward (pin the moved name via tag_overrides -> command_name_overrides in tools/field_overrides.yaml and re-run) or roll back with git checkout -- src/wxcli/commands/ specs/
